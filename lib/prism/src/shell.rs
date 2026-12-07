@@ -126,9 +126,27 @@ impl Settings {
 
     pub fn palette(&self) -> Palette {
         if self.dark {
-            Palette { text: TEXT_DARK_PRIMARY, text2: TEXT_DARK_SECONDARY, text3: TEXT_DARK_TERTIARY, tile: TILE_DARK_INACTIVE, tile_hi: TILE_DARK_HOVER, hairline: HAIRLINE_DARK, accent: self.accent(), on_accent: self.on_accent() }
+            Palette {
+                text: TEXT_DARK_PRIMARY,
+                text2: TEXT_DARK_SECONDARY,
+                text3: TEXT_DARK_TERTIARY,
+                tile: TILE_DARK_INACTIVE,
+                tile_hi: TILE_DARK_HOVER,
+                hairline: HAIRLINE_DARK,
+                accent: self.accent(),
+                on_accent: self.on_accent(),
+            }
         } else {
-            Palette { text: TEXT_LIGHT_PRIMARY, text2: TEXT_LIGHT_SECONDARY, text3: TEXT_LIGHT_TERTIARY, tile: TILE_LIGHT_INACTIVE, tile_hi: TILE_LIGHT_HOVER, hairline: HAIRLINE_LIGHT, accent: self.accent(), on_accent: self.on_accent() }
+            Palette {
+                text: TEXT_LIGHT_PRIMARY,
+                text2: TEXT_LIGHT_SECONDARY,
+                text3: TEXT_LIGHT_TERTIARY,
+                tile: TILE_LIGHT_INACTIVE,
+                tile_hi: TILE_LIGHT_HOVER,
+                hairline: HAIRLINE_LIGHT,
+                accent: self.accent(),
+                on_accent: self.on_accent(),
+            }
         }
     }
 
@@ -215,7 +233,9 @@ pub fn status(t: Tile, s: &Settings, now_ms: u64, timer_end: Option<u64>) -> Str
         Tile::WiFi => if s.wifi { "On · no adapter" } else { "Off" }.into(),
         Tile::Share => if s.share { "Contacts only" } else { "Off" }.into(),
         Tile::Focus => if s.focus { "Do Not Disturb" } else { "Off" }.into(),
-        Tile::NightLight | Tile::DarkMode | Tile::Stage | Tile::ReduceTransparency | Tile::Hud => if s.is_on(t) { "On" } else { "Off" }.into(),
+        Tile::NightLight | Tile::DarkMode | Tile::Stage | Tile::ReduceTransparency | Tile::Hud => {
+            if s.is_on(t) { "On" } else { "Off" }.into()
+        }
         Tile::PowerMode => ["Saver", "Balanced", "Performance"][s.power_mode as usize % 3].into(),
         Tile::Display => alloc::format!("{}%", s.brightness),
         Tile::Sound => alloc::format!("{}% · no output device", s.volume),
@@ -239,7 +259,18 @@ pub fn status(t: Tile, s: &Settings, now_ms: u64, timer_end: Option<u64>) -> Str
 
 /// Paint one control tile at `r` (panel-local). `label_below`: Start gallery style.
 #[allow(clippy::too_many_arguments)]
-pub fn paint_tile(b: &mut Buf, t: Tile, r: Rect, s: &Settings, p: &Palette, focused: bool, badge: bool, label_below: bool, now_ms: u64, timer_end: Option<u64>) {
+pub fn paint_tile(
+    b: &mut Buf,
+    t: Tile,
+    r: Rect,
+    s: &Settings,
+    p: &Palette,
+    focused: bool,
+    badge: bool,
+    label_below: bool,
+    now_ms: u64,
+    timer_end: Option<u64>,
+) {
     let Info { name, size, kind, glyph, .. } = controls::info(t);
     let on = kind == Kind::Toggle && s.is_on(t);
     let fill = if on { p.accent } else { p.tile };
@@ -299,7 +330,11 @@ pub fn paint_tile(b: &mut Buf, t: Tile, r: Rect, s: &Settings, p: &Palette, focu
             b.fill(track, 9.0, p.tile_hi);
             let fw = (track.w * value / 100).max(18);
             b.fill(Rect::new(track.x, track.y, fw, track.h), 9.0, p.text.with_alpha(220));
-            b.icon(glyph, Rect::new(track.x + 3, track.y + 2, 14, 14), if p.text.r > 128 { Rgba::rgb(30, 30, 36) } else { Rgba::rgb(240, 240, 245) });
+            b.icon(
+                glyph,
+                Rect::new(track.x + 3, track.y + 2, 14, 14),
+                if p.text.r > 128 { Rgba::rgb(30, 30, 36) } else { Rgba::rgb(240, 240, 245) },
+            );
             if t == Tile::Sound {
                 let out = Rect::new(r.right() - 34, track.y - 4, 26, 26);
                 b.fill(out, 13.0, p.tile_hi);
@@ -392,16 +427,32 @@ pub const MENU_OPEN: &str = "Open";
 impl Start {
     /// Items visible for the current query/category, grouped into sections.
     pub fn sections(&self) -> Vec<(String, Vec<Item>)> {
-        let all: Vec<Item> = controls::APPS.iter().map(|a| Item::App(*a)).chain(controls::ALL.iter().map(|t| Item::Tile(*t))).collect();
+        let all: Vec<Item> =
+            controls::APPS.iter().map(|a| Item::App(*a)).chain(controls::ALL.iter().map(|t| Item::Tile(*t))).collect();
         let q = self.query.to_ascii_lowercase();
         if !q.is_empty() {
-            let hits: Vec<Item> = all.into_iter().filter(|i| i.name().to_ascii_lowercase().contains(&q) || i.category().to_ascii_lowercase().contains(&q)).collect();
+            let hits: Vec<Item> = all
+                .into_iter()
+                .filter(|i| {
+                    i.name().to_ascii_lowercase().contains(&q) || i.category().to_ascii_lowercase().contains(&q)
+                })
+                .collect();
             return vec![(String::from("Results"), hits)];
         }
         let cat = controls::CATEGORIES[self.category.min(controls::CATEGORIES.len() - 1)];
         let mut out = Vec::new();
         if cat == "All" {
-            out.push((String::from("Suggestions"), vec![Item::App(App::Terminal), Item::App(App::Files), Item::App(App::Settings), Item::Tile(Tile::Timer), Item::Tile(Tile::DarkMode), Item::Tile(Tile::Screenshot)]));
+            out.push((
+                String::from("Suggestions"),
+                vec![
+                    Item::App(App::Terminal),
+                    Item::App(App::Files),
+                    Item::App(App::Settings),
+                    Item::Tile(Tile::Timer),
+                    Item::Tile(Tile::DarkMode),
+                    Item::Tile(Tile::Screenshot),
+                ],
+            ));
         }
         for c in controls::CATEGORIES.iter().skip(1) {
             if cat != "All" && cat != *c {
@@ -442,7 +493,9 @@ impl Start {
             }
             y += row_h + 18;
         }
-        let categories = (0..controls::CATEGORIES.len()).map(|i| Rect::new(12, HEADER_H + 4 + i as i32 * 36, SIDEBAR_W - 24, 32)).collect();
+        let categories = (0..controls::CATEGORIES.len())
+            .map(|i| Rect::new(12, HEADER_H + 4 + i as i32 * 36, SIDEBAR_W - 24, 32))
+            .collect();
         StartLayout {
             items,
             sections,
@@ -488,7 +541,14 @@ impl Start {
         b.ring(l.search.inflate(1), RADIUS_SM, 2, p.accent.with_alpha(220));
         b.icon(controls::Glyph::Eye, Rect::new(l.search.x + 10, l.search.y + 9, 18, 18), p.text2);
         if self.query.is_empty() {
-            b.text(l.search.x + 36, l.search.y + 10, "Search apps, files, settings and controls", 13, Weight::Regular, p.text3);
+            b.text(
+                l.search.x + 36,
+                l.search.y + 10,
+                "Search apps, files, settings and controls",
+                13,
+                Weight::Regular,
+                p.text3,
+            );
         } else {
             let x = b.text(l.search.x + 36, l.search.y + 10, &self.query, 13, Weight::Regular, p.text);
             b.fill(Rect::new(x + 1, l.search.y + 9, 2, 18), 1.0, p.accent);
@@ -508,7 +568,14 @@ impl Start {
             }
             let dot = Rect::new(r.x + 8, r.y + 6, 20, 20);
             b.fill(dot, 6.0, ACCENTS[i % ACCENTS.len()].color);
-            b.text(r.x + 38, r.y + 8, controls::CATEGORIES[i], 13, if selected { Weight::Semibold } else { Weight::Regular }, p.text);
+            b.text(
+                r.x + 38,
+                r.y + 8,
+                controls::CATEGORIES[i],
+                13,
+                if selected { Weight::Semibold } else { Weight::Regular },
+                p.text,
+            );
         }
         // Gallery (clipped to its area by skipping out-of-range rows).
         let g = l.gallery;
@@ -537,7 +604,14 @@ impl Start {
         let fy = START_H - FOOTER_H;
         b.fill(Rect::new(0, fy, START_W, 1), 0.0, p.hairline);
         if self.edit {
-            b.text(20, fy + 22, "Drag a control to place it in Control Center, or press Shift+F10 on it.", 12, Weight::Regular, p.text2);
+            b.text(
+                20,
+                fy + 22,
+                "Drag a control to place it in Control Center, or press Shift+F10 on it.",
+                12,
+                Weight::Regular,
+                p.text2,
+            );
             b.fill(l.done, 16.0, p.accent);
             b.text_center(l.done, l.done.y + 8, "Done", 13, Weight::Semibold, p.on_accent);
         } else {
@@ -550,21 +624,32 @@ impl Start {
             b.text(START_W - 20 - w, fy + 22, hint, 12, Weight::Regular, p.text3);
         }
         // Context menu on top.
-        if let Some((idx, hi)) = self.menu {
-            if let Some((it, r)) = l.items.get(idx) {
-                let entries = self.menu_entries(*it, s);
-                let m = Rect::new((r.x + 20).min(START_W - 250), (r.y + 40).min(START_H - 20 - entries.len() as i32 * 34), 230, 12 + entries.len() as i32 * 34);
-                b.fill(m.inflate(1), RADIUS_LG, p.hairline);
-                b.fill(m, RADIUS_LG, if s.dark { Rgba::rgb(0x2A, 0x2A, 0x32) } else { Rgba::rgb(0xF4, 0xF4, 0xF7) });
-                for (k, e) in entries.iter().enumerate() {
-                    let er = Rect::new(m.x + 6, m.y + 6 + k as i32 * 34, m.w - 12, 32);
-                    if k == hi {
-                        b.fill(er, RADIUS_SM, p.accent);
-                    }
-                    b.text(er.x + 12, er.y + 8, e, 13, Weight::Regular, if k == hi { p.on_accent } else { p.text });
+        if let Some((m, entries)) = self.menu_rect(&l, s) {
+            let hi = self.menu.map_or(0, |(_, h)| h);
+            b.fill(m.inflate(1), RADIUS_LG, p.hairline);
+            b.fill(m, RADIUS_LG, if s.dark { Rgba::rgb(0x2A, 0x2A, 0x32) } else { Rgba::rgb(0xF4, 0xF4, 0xF7) });
+            for (k, e) in entries.iter().enumerate() {
+                let er = Start::menu_entry_rect(m, k);
+                if k == hi {
+                    b.fill(er, RADIUS_SM, p.accent);
                 }
+                b.text(er.x + 12, er.y + 8, e, 13, Weight::Regular, if k == hi { p.on_accent } else { p.text });
             }
         }
+    }
+
+    /// The open context menu's rectangle and entries (panel-local).
+    pub fn menu_rect(&self, l: &StartLayout, s: &Settings) -> Option<(Rect, Vec<&'static str>)> {
+        let (idx, _) = self.menu?;
+        let (it, r) = l.items.get(idx)?;
+        let entries = self.menu_entries(*it, s);
+        let n = entries.len() as i32;
+        let m = Rect::new((r.x + 20).min(START_W - 250), (r.y + 40).min(START_H - 20 - n * 34), 230, 12 + n * 34);
+        Some((m, entries))
+    }
+
+    pub fn menu_entry_rect(m: Rect, k: usize) -> Rect {
+        Rect::new(m.x + 6, m.y + 6 + k as i32 * 34, m.w - 12, 32)
     }
 }
 
@@ -591,7 +676,9 @@ impl Cc {
             rows = rows.max(r + ch);
             out.push((t, tile_rect(t, 16 + c * (UNIT + GUTTER), CC_HEADER + r * (UNIT + GUTTER))));
         }
-        let slots: Vec<Rect> = (0..4).map(|c| Rect::new(16 + c * (UNIT + GUTTER), CC_HEADER + rows * (UNIT + GUTTER), UNIT, UNIT)).collect();
+        let slots: Vec<Rect> = (0..4)
+            .map(|c| Rect::new(16 + c * (UNIT + GUTTER), CC_HEADER + rows * (UNIT + GUTTER), UNIT, UNIT))
+            .collect();
         let height = CC_HEADER + (rows + 1) * (UNIT + GUTTER) + 8;
         (out, slots, height)
     }
@@ -608,7 +695,14 @@ impl Cc {
         b.text(102, 16, ["Saver", "Balanced", "Performance"][s.power_mode as usize % 3], 12, Weight::Regular, p.text2);
         let eb = Cc::edit_button();
         b.fill(eb, 14.0, if self.edit { p.accent } else { p.tile });
-        b.text_center(eb, eb.y + 6, if self.edit { "Done" } else { "Edit" }, 12, Weight::Semibold, if self.edit { p.on_accent } else { p.text });
+        b.text_center(
+            eb,
+            eb.y + 6,
+            if self.edit { "Done" } else { "Edit" },
+            12,
+            Weight::Semibold,
+            if self.edit { p.on_accent } else { p.text },
+        );
         let (tiles, slots, _) = self.layout(s);
         for (i, (t, r)) in tiles.iter().enumerate() {
             paint_tile(b, *t, *r, s, &p, i == self.focus, self.edit, false, now_ms, timer_end);
@@ -649,16 +743,49 @@ pub fn civil(days: i64) -> (i64, u32, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d, wd)
 }
 
-pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 pub const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 pub fn paint_calendar(b: &mut Buf, r: Rect, unix: u64, p: &Palette) {
     let days = (unix / 86_400) as i64;
     let (y, m, d, wd) = civil(days);
     b.text(r.x, r.y, &alloc::format!("{} {}", MONTHS[m as usize - 1], y), 17, Weight::Semibold, p.text);
-    b.text(r.x, r.y + 24, &alloc::format!("{}, {} {}", DAYS[wd as usize], d, MONTHS[m as usize - 1]), 12, Weight::Regular, p.text2);
+    b.text(
+        r.x,
+        r.y + 24,
+        &alloc::format!("{}, {} {}", DAYS[wd as usize], d, MONTHS[m as usize - 1]),
+        12,
+        Weight::Regular,
+        p.text2,
+    );
     let first_wd = (wd + 35 - (d - 1) % 7) % 7; // weekday of the 1st
-    let len = [31, if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m as usize - 1];
+    let len = [
+        31,
+        if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ][m as usize - 1];
     let cw = (r.w / 7).max(1);
     for (k, dn) in DAYS.iter().enumerate() {
         let c = Rect::new(r.x + k as i32 * cw, r.y + 52, cw, 18);
@@ -681,7 +808,10 @@ pub fn paint_calendar(b: &mut Buf, r: Rect, unix: u64, p: &Palette) {
 pub fn clock_text(unix: u64) -> (String, String) {
     let secs = unix % 86_400;
     let (_, m, d, wd) = civil((unix / 86_400) as i64);
-    (alloc::format!("{}:{:02}", secs / 3600, (secs / 60) % 60), alloc::format!("{} {} {}", DAYS[wd as usize], d, &MONTHS[m as usize - 1][..3]))
+    (
+        alloc::format!("{}:{:02}", secs / 3600, (secs / 60) % 60),
+        alloc::format!("{} {} {}", DAYS[wd as usize], d, &MONTHS[m as usize - 1][..3]),
+    )
 }
 
 // ── PNG encoder (screenshots) ───────────────────────────────────────────────

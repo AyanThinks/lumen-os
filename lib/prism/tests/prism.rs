@@ -61,6 +61,7 @@ fn focus_raise_cycle_and_taskbar() {
     assert_eq!(top(&d), ids[0]);
     assert_eq!(d.focused(), Some(ids[0]));
     d.key(Key { code: key::TAB, pressed: true, ch: 0, mods: MOD_ALT });
+    d.key(Key { code: 0x38, pressed: false, ch: 0, mods: 0 });
     assert_ne!(d.focused(), Some(ids[0]), "Alt+Tab moves focus");
     // Minimize via Win+D and restore via taskbar click.
     d.key(super_key(0x20));
@@ -69,9 +70,8 @@ fn focus_raise_cycle_and_taskbar() {
     d.render(&us);
     // Taskbar icon for ids[1] is the third icon slot (start button first).
     let (cx, cy) = d.cursor();
-    let tb_y = 800 - TASKBAR_GAP - TASKBAR_H + 26;
-    let width = 12 + 48 * 5 + 16 + lumen_glass::text_width("00:00", lumen_glass::RasterHeight::Size16) + 24;
-    let tb_x = (1280 - width) / 2 + 12 + 48 * 2 + 20;
+    let icon = d.taskbar_icons().iter().find(|(id, _)| *id == ids[1]).unwrap().1;
+    let (tb_x, tb_y) = (icon.x + 20, icon.y + 20);
     d.pointer(tb_x - cx, tb_y - cy, 0);
     d.pointer(0, 0, 1);
     d.pointer(0, 0, 0);

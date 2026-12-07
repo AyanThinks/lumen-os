@@ -21,7 +21,14 @@
 
 extern crate alloc;
 
+pub mod controls;
 pub mod demo;
+pub mod icons;
+pub mod panels;
+pub mod shell;
+
+pub use panels::PanelKind;
+pub use shell::Settings;
 
 use alloc::string::String;
 use alloc::vec;
@@ -29,7 +36,7 @@ use alloc::vec::Vec;
 
 use lumen_glass::tokens::*;
 use lumen_glass::{Canvas, FontWeight, GlassStyle, RasterHeight, Rect, Rgba, ShadowMask, Shape, Spans};
-use lumen_proto::input::{Key, MOD_ALT, MOD_SUPER, key};
+use lumen_proto::input::{Key, key};
 
 pub const TITLE_H: i32 = 38;
 pub const CONTENT_MARGIN: i32 = 8;
@@ -169,6 +176,24 @@ pub enum Event {
         source: Source,
         key: Key,
     },
+    /// The shell asks the platform to start an app (init holds the program images).
+    Launch {
+        program: String,
+        arg: String,
+    },
+    /// Write a file (screenshots).
+    SaveFile {
+        path: String,
+        data: Vec<u8>,
+    },
+    /// Settings changed: persist this text and broadcast the theme to clients.
+    SettingsChanged(String),
+    /// Paste text from clipboard history into a window.
+    Paste {
+        window: u32,
+        source: Source,
+        text: String,
+    },
     /// Geometry settled (for logs/tests).
     Placed {
         window: u32,
@@ -198,6 +223,9 @@ struct Taskbar {
     /// (window id, icon rect); window id 0 = start button.
     icons: Vec<(u32, Rect)>,
     clock: String,
+    /// Foreground (icons, tray, clock) as ARGB, repainted when anything on it changes.
+    fg: Vec<u32>,
+    fg_valid: bool,
 }
 
 pub struct Desktop {
@@ -219,6 +247,9 @@ pub struct Desktop {
     pub stats: Stats,
     events: Vec<Event>,
     now_ms: u64,
+    pub settings: shell::Settings,
+    sh: panels::ShellState,
+    panels: Vec<panels::Panel>,
 }
 
 fn tier_reach(t: lumen_glass::Tier) -> i32 {
@@ -262,12 +293,22 @@ impl Desktop {
             cursor: (w / 2, h / 2),
             buttons: 0,
             drag: None,
-            taskbar: Taskbar { rect: Rect::default(), cache: None, icons: Vec::new(), clock: String::from("0:00") },
+            taskbar: Taskbar {
+                rect: Rect::default(),
+                cache: None,
+                icons: Vec::new(),
+                clock: String::new(),
+                fg: Vec::new(),
+                fg_valid: false,
+            },
             hud: false,
             animations: true,
             stats: Stats::default(),
             events: Vec::new(),
             now_ms: 0,
+            settings: shell::Settings::default(),
+            sh: panels::ShellState::default(),
+            panels: Vec::new(),
         };
         d.layout_taskbar();
         d.damage_all();
@@ -328,6 +369,11 @@ impl Desktop {
             w.cache = None;
         }
         self.taskbar.cache = None;
+        self.taskbar.fg_valid = false;
+        for p in &mut self.panels {
+            p.cache = None;
+        }
+        self.sh.dirty = true;
     }
 
     fn damage(&mut self, r: Rect, src: i32) {
@@ -383,6 +429,11 @@ impl Desktop {
         let Some(i) = self.index(id) else { return };
         let b = self.window_bounds(i);
         self.windows.remove(i);
+        self.sh.mru.retain(|&x| x != id);
+        if self.sh.switcher.is_some() {
+            self.sh.switcher = None;
+            self.sh.dirty = true;
+        }
         self.damage(b, i as i32 - 1);
         if self.focus == Some(id) {
             let next = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id);
@@ -422,6 +473,7 @@ impl Desktop {
             self.windows[i].cache = None;
             let r = self.windows[i].rect;
             self.damage(r, i as i32);
+            self.taskbar.fg_valid = false;
         }
     }
 
@@ -431,6 +483,9 @@ impl Desktop {
         }
         let old = self.focus;
         self.focus = id;
+        if let Some(id) = id {
+            self.mru_touch(id);
+        }
         for (wid, focused) in [(old, false), (id, true)] {
             if let Some(i) = wid.and_then(|w| self.index(w)) {
                 self.windows[i].cache = None;
@@ -440,7 +495,7 @@ impl Desktop {
                 self.events.push(Event::Focus { window: w.id, source: w.source, focused });
             }
         }
-        self.taskbar.cache = None;
+        self.taskbar.fg_valid = false;
         let tr = self.taskbar.rect;
         self.damage(tr, TOP);
     }
@@ -454,7 +509,8 @@ impl Desktop {
             let top = self.windows.len() - 1;
             self.windows[top].cache = None;
             let b = self.window_bounds(top);
-            self.damage(b, i as i32); // everything that used to be above it sees a change
+            // Windows that were above it shift down to index i and lost it from their backdrop.
+            self.damage(b, i as i32 - 1);
         }
         self.set_focus(Some(id));
     }
@@ -570,7 +626,9 @@ impl Desktop {
             let next = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id);
             self.set_focus(next);
         }
-        self.taskbar.cache = None;
+        self.taskbar.fg_valid = false;
+        let tr = self.taskbar.rect;
+        self.damage(tr, TOP);
     }
 
     pub fn restore(&mut self, id: u32) {
@@ -612,41 +670,6 @@ impl Desktop {
 
     // ── input ───────────────────────────────────────────────────────────────
 
-    pub fn key(&mut self, k: Key) {
-        if !k.pressed {
-            return;
-        }
-        if k.mods & MOD_SUPER != 0 {
-            match k.code {
-                key::LEFT | key::RIGHT | key::UP | key::DOWN => return self.snap(k.code),
-                0x22 => {
-                    // Win+G: performance overlay (docs/05)
-                    let on = !self.hud;
-                    self.set_hud(on);
-                    return;
-                }
-                0x20 => {
-                    // Win+D: show desktop / restore
-                    let any_visible = self.windows.iter().any(|w| !w.minimized);
-                    let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
-                    for id in ids {
-                        if any_visible { self.minimize(id) } else { self.restore(id) }
-                    }
-                    return;
-                }
-                _ => {}
-            }
-        }
-        if k.mods & MOD_ALT != 0 && k.code == key::TAB {
-            return self.cycle_focus();
-        }
-        if let Some(id) = self.focus
-            && let Some(w) = self.window(id)
-        {
-            self.events.push(Event::Key { window: id, source: w.source, key: k });
-        }
-    }
-
     fn cursor_rect(&self) -> Rect {
         Rect::new(self.cursor.0 - 3, self.cursor.1 - 3, lumen_glass::CURSOR_W + 6, lumen_glass::CURSOR_H + 6)
     }
@@ -661,7 +684,11 @@ impl Desktop {
         let (x, y) = self.cursor;
         let pressed = buttons & 1 != 0 && self.buttons & 1 == 0;
         let released = buttons & 1 == 0 && self.buttons & 1 != 0;
+        let rpressed = buttons & 2 != 0 && self.buttons & 2 == 0;
         self.buttons = buttons;
+        if self.drag.is_none() && self.panel_pointer(x, y, pressed, rpressed, buttons & 1 != 0) {
+            return;
+        }
         if let Some(Drag::Move { window, dx: ox, dy: oy, start }) = self.drag {
             if let Some(i) = self.index(window) {
                 let old = self.window_bounds(i);
@@ -695,7 +722,9 @@ impl Desktop {
         // Taskbar first (it is on top).
         if self.taskbar.rect.contains(x, y) {
             let hit = self.taskbar.icons.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| *id);
-            if let Some(id) = hit.filter(|&id| id != 0) {
+            if let Some(id) = hit
+                && !self.tray_click(id)
+            {
                 let minimized = self.window(id).is_some_and(|w| w.minimized);
                 if minimized {
                     self.restore(id);
@@ -729,13 +758,15 @@ impl Desktop {
     pub fn tick(&mut self, now_ms: u64) -> bool {
         let dt = if self.now_ms == 0 { 0.016 } else { ((now_ms - self.now_ms) as f32 / 1000.0).clamp(0.001, 0.05) };
         self.now_ms = now_ms;
-        let mins = now_ms / 60_000;
-        let clock = alloc::format!("{}:{:02}", mins / 60, mins % 60);
+        let (t, d) = shell::clock_text(self.unix_now());
+        let clock = alloc::format!("{t} {d}");
         if clock != self.taskbar.clock {
             self.taskbar.clock = clock;
+            self.taskbar.fg_valid = false;
             let r = self.taskbar.rect;
             self.damage(r, TOP);
         }
+        self.shell_tick();
         let mut animating = false;
         let mut finished = Vec::new();
         for i in 0..self.windows.len() {
@@ -765,7 +796,9 @@ impl Desktop {
             let b = self.window_bounds(i);
             self.damage(last, i as i32);
             self.damage(b, i as i32);
-            self.taskbar.cache = None;
+            self.taskbar.fg_valid = false;
+            let tr = self.taskbar.rect;
+            self.damage(tr, TOP);
             self.placed(i);
         }
         animating
@@ -823,8 +856,8 @@ impl Desktop {
 
     fn layout_taskbar(&mut self) {
         let n = self.windows.len() as i32;
-        let clock_w = lumen_glass::text_width("00:00", RasterHeight::Size16) + 24;
-        let width = 12 + ICON_PITCH * (n + 1) + 16 + clock_w;
+        let (tray_w, clock_w) = (80, 84);
+        let width = 12 + ICON_PITCH * (n + 1) + 16 + tray_w + 4 + clock_w + 8;
         let r = Rect::new((self.w - width) / 2, self.h - TASKBAR_GAP - TASKBAR_H, width, TASKBAR_H);
         let mut icons = Vec::new();
         icons.push((0, Rect::new(r.x + 12, r.y + 6, ICON, ICON)));
@@ -834,6 +867,9 @@ impl Desktop {
         for (k, id) in ids.into_iter().enumerate() {
             icons.push((id, Rect::new(r.x + 12 + ICON_PITCH * (k as i32 + 1), r.y + 6, ICON, ICON)));
         }
+        let tx = r.right() - 8 - clock_w - 4 - tray_w;
+        icons.push((panels::TRAY_CC, Rect::new(tx, r.y + 6, tray_w, ICON)));
+        icons.push((panels::TRAY_CLOCK, Rect::new(tx + tray_w + 4, r.y + 6, clock_w, ICON)));
         if r != self.taskbar.rect {
             let old = self.taskbar.rect;
             self.damage(old, -1);
@@ -841,16 +877,19 @@ impl Desktop {
         self.taskbar.rect = r;
         self.taskbar.icons = icons;
         self.taskbar.cache = None;
+        self.taskbar.fg_valid = false;
         self.damage(r, -1);
     }
 
     /// Compose wallpaper + windows[0..upto] (+ taskbar) into `target` within `clip`.
+    #[allow(clippy::too_many_arguments)]
     fn compose(
         target: &mut Canvas,
         wall: &Canvas,
         windows: &[Window],
         upto: usize,
         taskbar: Option<&Taskbar>,
+        panels: &[panels::Panel],
         clip: Rect,
         icon_of: &dyn Fn(u32) -> Rect,
     ) {
@@ -901,17 +940,18 @@ impl Desktop {
             if let Some(c) = &t.cache {
                 blit_cache(target, c);
             }
-            let cw = lumen_glass::text_width(&t.clock, RasterHeight::Size16);
-            let x = t.rect.right() - 16 - cw;
-            lumen_glass::text(
-                target,
-                x,
-                t.rect.y + 17,
-                &t.clock,
-                TEXT_DARK_PRIMARY,
-                FontWeight::Regular,
-                RasterHeight::Size16,
-            );
+            if t.fg.len() == (t.rect.w * t.rect.h) as usize && t.rect.intersect(&clip).is_some() {
+                lumen_glass::blend_argb(target, t.rect.x, t.rect.y, t.rect.w, t.rect.h, &t.fg);
+            }
+        }
+        for p in panels {
+            if p.rect.inflate(40).intersect(&clip).is_none() {
+                continue;
+            }
+            if let Some(c) = &p.cache {
+                blit_cache(target, c);
+            }
+            lumen_glass::blend_argb(target, p.rect.x, p.rect.y, p.rect.w, p.rect.h, &p.content);
         }
         target.reset_clip();
     }
@@ -932,11 +972,13 @@ impl Desktop {
         if w.shadow.as_ref().is_none_or(|s| s.w != r.w || s.h != r.h) {
             self.windows[i].shadow = Some(ShadowMask::new(r.w, r.h, RADIUS_WINDOW, if focused { 3 } else { 2 }, true));
         }
-        let style = GlassStyle::window(true, focused);
+        let dark = self.settings.dark;
+        let mut style = GlassStyle::window(dark, focused);
+        style.solid = self.settings.reduce_transparency;
         let reach = tier_reach(style.tier);
         let b = r.inflate(reach).intersect(&Rect::new(0, 0, self.w, self.h)).unwrap_or(r);
         let icon_of = |_: u32| Rect::default();
-        Desktop::compose(&mut self.scratch, &self.wall, &self.windows, i, None, b, &icon_of);
+        Desktop::compose(&mut self.scratch, &self.wall, &self.windows, i, None, &[], b, &icon_of);
         if let Some(s) = &self.windows[i].shadow {
             self.scratch.set_clip(r);
             s.draw(&mut self.scratch, r.x, r.y);
@@ -945,23 +987,21 @@ impl Desktop {
         lumen_glass::glass(&mut self.scratch, r, &style);
         // Server-side decorations: hairline under the title bar, window controls, title.
         let dim = if focused { 256 } else { 150 };
-        self.scratch.fill_rect(Rect::new(r.x + 1, r.y + TITLE_H - 1, r.w - 2, 1), HAIRLINE_DARK);
+        self.scratch.fill_rect(
+            Rect::new(r.x + 1, r.y + TITLE_H - 1, r.w - 2, 1),
+            if dark { HAIRLINE_DARK } else { HAIRLINE_LIGHT },
+        );
         for (k, c) in controls(r).iter().enumerate() {
             let col = if focused { CONTROL_COLORS[k] } else { Rgba::rgb(0x6A, 0x6A, 0x74) };
             lumen_glass::fill_shape(&mut self.scratch, *c, 6.0, col.with_alpha(dim));
         }
         let title = self.windows[i].title.clone();
-        let tw = lumen_glass::text_width(&title, RasterHeight::Size16);
-        let tc = if focused { TEXT_DARK_PRIMARY } else { TEXT_DARK_SECONDARY };
-        lumen_glass::text(
-            &mut self.scratch,
-            r.x + (r.w - tw) / 2,
-            r.y + 10,
-            &title,
-            tc,
-            FontWeight::Bold,
-            RasterHeight::Size16,
-        );
+        let pal = self.settings.palette();
+        let f = lumen_font::face(13, lumen_font::Weight::Semibold);
+        let title = f.ellipsize(&title, r.w - 140);
+        let tw = f.measure(&title);
+        let tc = if focused { pal.text } else { pal.text2 };
+        f.draw(&mut self.scratch, r.x + (r.w - tw) / 2, r.y + 12, &title, tc);
         self.scratch.reset_clip();
         self.windows[i].cache = Some(capture(&self.scratch, r, RADIUS_WINDOW, focused));
         self.stats.caches_rebuilt += 1;
@@ -976,61 +1016,27 @@ impl Desktop {
         let style = GlassStyle {
             tier: TIER_MEDIUM,
             radius: RADIUS_XL,
-            dark: true,
+            dark: self.settings.dark,
             focused: false,
-            solid: false,
+            solid: self.settings.reduce_transparency,
             tint_boost: 0,
         };
         let b = r.inflate(tier_reach(style.tier)).intersect(&Rect::new(0, 0, self.w, self.h)).unwrap_or(r);
         let n = self.windows.len();
         let icon_of = |_: u32| Rect::default();
-        Desktop::compose(&mut self.scratch, &self.wall, &self.windows, n, None, b, &icon_of);
+        Desktop::compose(&mut self.scratch, &self.wall, &self.windows, n, None, &[], b, &icon_of);
         self.scratch.set_clip(b);
-        lumen_glass::shadow(&mut self.scratch, r, RADIUS_XL, 2, true);
+        lumen_glass::shadow(&mut self.scratch, r, RADIUS_XL, 2, self.settings.dark);
         self.scratch.set_clip(r);
         lumen_glass::glass(&mut self.scratch, r, &style);
-        for (id, ir) in self.taskbar.icons.clone() {
-            if id == 0 {
-                lumen_glass::logo(&mut self.scratch, ir.x + ir.w / 2, ir.y + 6, 13);
-                continue;
-            }
-            let Some((minimized, title)) = self.window(id).map(|w| (w.minimized, w.title.clone())) else { continue };
-            let acc = ACCENTS[(id as usize * 3) % 5].color;
-            let alpha = if minimized { 120 } else { 230 };
-            lumen_glass::fill_shape(&mut self.scratch, ir.inflate(-2), 10.0, acc.with_alpha(alpha));
-            let letter: String = title.chars().take(1).collect();
-            let lx = ir.x + (ir.w - lumen_glass::text_cell(RasterHeight::Size20)) / 2;
-            lumen_glass::text(
-                &mut self.scratch,
-                lx,
-                ir.y + 9,
-                &letter,
-                Rgba::rgb(255, 255, 255),
-                FontWeight::Bold,
-                RasterHeight::Size20,
-            );
-            if !minimized {
-                let focused = self.focus == Some(id);
-                let (dw, col) = if focused { (12, ACCENTS[0].color) } else { (4, TEXT_DARK_SECONDARY) };
-                lumen_glass::fill_shape(
-                    &mut self.scratch,
-                    Rect::new(ir.x + (ir.w - dw) / 2, ir.bottom() + 1, dw, 3),
-                    1.5,
-                    col,
-                );
-            }
-        }
         self.scratch.reset_clip();
         self.taskbar.cache = Some(capture(&self.scratch, r, RADIUS_XL, false));
         self.stats.caches_rebuilt += 1;
         self.stats.last_rebuilds += 1;
     }
 
-    /// Render all pending damage into the screen canvas; returns the rectangles to present.
-    pub fn render(&mut self, clock_us: &dyn Fn() -> u64) -> Vec<Rect> {
-        let t0 = clock_us();
-        self.stats.last_rebuilds = 0;
-        // 1. Rebuild invalid glass caches bottom→top; a rebuild adds damage that can cascade upward.
+    /// Rebuild invalid window glass caches bottom→top; a rebuild adds damage that can cascade upward.
+    pub(crate) fn rebuild_window_caches(&mut self) {
         for i in 0..self.windows.len() {
             let w = &self.windows[i];
             if w.minimized && w.anim.is_none() {
@@ -1051,6 +1057,20 @@ impl Desktop {
                 self.damage(b, i as i32);
             }
         }
+    }
+
+    /// Render all pending damage into the screen canvas; returns the rectangles to present.
+    pub fn render(&mut self, clock_us: &dyn Fn() -> u64) -> Vec<Rect> {
+        let t0 = clock_us();
+        self.stats.last_rebuilds = 0;
+        self.sync_panels();
+        if !self.taskbar.fg_valid {
+            self.taskbar.fg = self.paint_taskbar_fg();
+            self.taskbar.fg_valid = true;
+            let r = self.taskbar.rect;
+            self.damage(r, self.windows.len() as i32);
+        }
+        self.rebuild_window_caches();
         let n = self.windows.len() as i32;
         let tb_reach = self.taskbar.rect.inflate(tier_reach(TIER_MEDIUM));
         if self.damage.iter().any(|(r, s)| *s < n && r.intersect(&tb_reach).is_some()) {
@@ -1062,6 +1082,18 @@ impl Desktop {
             let r = self.taskbar.rect;
             self.damage(r, n);
         }
+        for k in 0..self.panels.len() {
+            let z = n + 1 + k as i32;
+            let reach = self.panels[k].rect.inflate(tier_reach(self.panels[k].tier));
+            if self.damage.iter().any(|(r, s)| *s < z && r.intersect(&reach).is_some()) {
+                self.panels[k].cache = None;
+            }
+            if self.panels[k].cache.is_none() {
+                self.ensure_panel(k);
+                let r = self.panels[k].rect.inflate(2);
+                self.damage(r, z);
+            }
+        }
         // 2. Compose damaged rectangles.
         let rects: Vec<Rect> = coalesce(self.damage.iter().map(|d| d.0).collect());
         self.damage.clear();
@@ -1071,14 +1103,27 @@ impl Desktop {
         let icon_of = move |id: u32| icons.iter().find(|(w, _)| *w == id).map(|(_, r)| *r).unwrap_or_default();
         for r in &rects {
             pixels += (r.w * r.h) as u64;
-            Desktop::compose(&mut self.screen, &self.wall, &self.windows, nwin, Some(&self.taskbar), *r, &icon_of);
+            Desktop::compose(
+                &mut self.screen,
+                &self.wall,
+                &self.windows,
+                nwin,
+                Some(&self.taskbar),
+                &self.panels,
+                *r,
+                &icon_of,
+            );
             self.screen.set_clip(*r);
             if self.hud {
                 self.draw_hud();
             }
+            self.screen.reset_clip();
+            self.post_process(*r);
+            self.screen.set_clip(*r);
             lumen_glass::cursor(&mut self.screen, self.cursor.0, self.cursor.1);
             self.screen.reset_clip();
         }
+        self.finish_capture();
         self.stats.frames += 1;
         self.stats.last_pixels = pixels;
         self.stats.last_frame_us = clock_us().saturating_sub(t0);

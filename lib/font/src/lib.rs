@@ -58,7 +58,14 @@ fn parse() -> Atlas {
         let mut glyphs = Vec::with_capacity(count);
         for _ in 0..count {
             let c = u32::from_le_bytes(ATLAS[i..i + 4].try_into().unwrap());
-            let g = Glyph { xmin: ATLAS[i + 4] as i8, ymin: ATLAS[i + 5] as i8, w: ATLAS[i + 6], h: ATLAS[i + 7], adv4: ATLAS[i + 8], off: (i + 9) as u32 };
+            let g = Glyph {
+                xmin: ATLAS[i + 4] as i8,
+                ymin: ATLAS[i + 5] as i8,
+                w: ATLAS[i + 6],
+                h: ATLAS[i + 7],
+                adv4: ATLAS[i + 8],
+                off: (i + 9) as u32,
+            };
             i += 9 + g.w as usize * g.h as usize;
             glyphs.push((c, g));
         }
@@ -130,6 +137,7 @@ impl Face {
     }
 
     /// Draw into an ARGB surface (alpha = coverage × colour alpha).
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_argb(&self, buf: &mut [u32], w: i32, h: i32, x: i32, y: i32, s: &str, col: Rgba) -> i32 {
         let base = y + self.ascent;
         let mut pen4 = x * 4;
@@ -155,7 +163,11 @@ impl Face {
                         // Blend over an existing (e.g. tile) pixel, keeping the larger alpha.
                         let t = a * 256 / 255;
                         let mixc = |s: u32, d: u32| (d * (256 - t) + s * t) / 256;
-                        let (r, gg, b) = (mixc(col.r as u32, (old >> 16) & 255), mixc(col.g as u32, (old >> 8) & 255), mixc(col.b as u32, old & 255));
+                        let (r, gg, b) = (
+                            mixc(col.r as u32, (old >> 16) & 255),
+                            mixc(col.g as u32, (old >> 8) & 255),
+                            mixc(col.b as u32, old & 255),
+                        );
                         buf[i] = (oa.max(a) << 24) | (r << 16) | (gg << 8) | b;
                     }
                 }

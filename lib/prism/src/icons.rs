@@ -12,7 +12,9 @@ pub fn draw(buf: &mut [u32], bw: i32, bh: i32, g: Glyph, r: Rect, c: Rgba) {
     let u = |v: i32| v * s / 24;
     let rr = |x: i32, y: i32, w: i32, h: i32| Rect::new(ox + u(x), oy + u(y), u(w).max(1), u(h).max(1));
     let fill = |buf: &mut [u32], rect: Rect, radius: f32| lumen_glass::fill_shape_argb(buf, bw, bh, rect, radius, c);
-    let hole = |buf: &mut [u32], rect: Rect, radius: f32, under: Rgba| lumen_glass::fill_shape_argb(buf, bw, bh, rect, radius, under);
+    let hole = |buf: &mut [u32], rect: Rect, radius: f32, under: Rgba| {
+        lumen_glass::fill_shape_argb(buf, bw, bh, rect, radius, under)
+    };
     let full = |rect: Rect| rect.w.min(rect.h) as f32 / 2.0;
     let line = |buf: &mut [u32], x: i32, y: i32, w: i32, h: i32| fill(buf, rr(x, y, w, h), 1.0);
     // Holes are punched with a translucent colour matching the tile so glyphs read as outlines.
@@ -27,7 +29,16 @@ pub fn draw(buf: &mut [u32], bw: i32, bh: i32, g: Glyph, r: Rect, c: Rgba) {
         Glyph::Sun => {
             let a = rr(8, 8, 8, 8);
             fill(buf, a, full(a));
-            for (x, y, w, h) in [(11, 1, 2, 5), (11, 18, 2, 5), (1, 11, 5, 2), (18, 11, 5, 2), (4, 4, 3, 3), (17, 4, 3, 3), (4, 17, 3, 3), (17, 17, 3, 3)] {
+            for (x, y, w, h) in [
+                (11, 1, 2, 5),
+                (11, 18, 2, 5),
+                (1, 11, 5, 2),
+                (18, 11, 5, 2),
+                (4, 4, 3, 3),
+                (17, 4, 3, 3),
+                (4, 17, 3, 3),
+                (17, 17, 3, 3),
+            ] {
                 line(buf, x, y, w, h);
             }
         }
@@ -106,7 +117,16 @@ pub fn draw(buf: &mut [u32], bw: i32, bh: i32, g: Glyph, r: Rect, c: Rgba) {
             }
         }
         Glyph::Screenshot => {
-            for (x, y, w, h) in [(2, 2, 7, 2), (2, 2, 2, 7), (15, 2, 7, 2), (20, 2, 2, 7), (2, 20, 7, 2), (2, 15, 2, 7), (15, 20, 7, 2), (20, 15, 2, 7)] {
+            for (x, y, w, h) in [
+                (2, 2, 7, 2),
+                (2, 2, 2, 7),
+                (15, 2, 7, 2),
+                (20, 2, 2, 7),
+                (2, 20, 7, 2),
+                (2, 15, 2, 7),
+                (15, 20, 7, 2),
+                (20, 15, 2, 7),
+            ] {
                 line(buf, x, y, w, h);
             }
             let a = rr(8, 8, 8, 8);

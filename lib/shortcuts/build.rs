@@ -20,8 +20,13 @@ fn load(dir: &str, name: &str) -> BTreeMap<String, B> {
     };
     for b in v.get("binding").and_then(|b| b.as_array()).cloned().unwrap_or_default() {
         let action = b["action"].as_str().unwrap().to_string();
-        let keys: Vec<String> = b.get("keys").and_then(|k| k.as_array()).map(|a| a.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_default();
-        let entry = out.entry(action).or_insert(B { keys: vec![], scope: "system".into(), enabled: true, locked: false });
+        let keys: Vec<String> = b
+            .get("keys")
+            .and_then(|k| k.as_array())
+            .map(|a| a.iter().map(|x| x.as_str().unwrap().to_string()).collect())
+            .unwrap_or_default();
+        let entry =
+            out.entry(action).or_insert(B { keys: vec![], scope: "system".into(), enabled: true, locked: false });
         if entry.locked {
             continue; // R4: locked actions cannot be overridden (the Python checker reports this as an error)
         }
@@ -52,10 +57,24 @@ fn main() {
                     for n in 1..=9 {
                         let chord = format!("{}{}{}", &k[..pos], n, &k[pos + 5..]);
                         let act = action.replace("{n}", &n.to_string());
-                        writeln!(o, "    Raw {{ action: {act:?}, chord: {chord:?}, app: {}, enabled: {}, locked: {} }},", b.scope == "app", b.enabled, b.locked).unwrap();
+                        writeln!(
+                            o,
+                            "    Raw {{ action: {act:?}, chord: {chord:?}, app: {}, enabled: {}, locked: {} }},",
+                            b.scope == "app",
+                            b.enabled,
+                            b.locked
+                        )
+                        .unwrap();
                     }
                 } else {
-                    writeln!(o, "    Raw {{ action: {action:?}, chord: {k:?}, app: {}, enabled: {}, locked: {} }},", b.scope == "app", b.enabled, b.locked).unwrap();
+                    writeln!(
+                        o,
+                        "    Raw {{ action: {action:?}, chord: {k:?}, app: {}, enabled: {}, locked: {} }},",
+                        b.scope == "app",
+                        b.enabled,
+                        b.locked
+                    )
+                    .unwrap();
                 }
             }
         }

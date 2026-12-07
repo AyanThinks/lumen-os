@@ -418,8 +418,10 @@ name = "lumen-prism"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "lumen-font",
  "lumen-glass",
  "lumen-proto",
+ "lumen-shortcuts",
  "png",
 ]
 
