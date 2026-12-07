@@ -12,6 +12,9 @@ use lumen_proto::fs as p;
 use lumen_proto::{R, W, console, init as ctl};
 use lumen_rt::{Channel, Startup};
 
+mod pkg;
+mod update;
+
 lumen_rt::entry!(main);
 
 const HELP: &str = "\
@@ -28,7 +31,12 @@ Lumen shell (lsh). Commands:
   df                        space usage      fsck     consistency check
   stress N                  write N checksummed files to /stress   verify-stress   check them
   ps                        processes        crash blk   kill the disk drivers (init restarts them)
-  uptime | mem | clear | poweroff";
+  uptime | mem | clear | poweroff
+  pkg verify|install FILE   signed app packages (.lpk)   pkg list | remove NAME | rollback NAME
+  open APP                  launch an app (built-in or installed)
+  update status | apply FILE | rollback     signed A/B system updates
+  win FILE.exe [ARGS]       run a Windows PE32+ console program (kernel32 subset)
+  linux FILE [ARGS]         run a static x86_64 Linux program (Linux personality v0)";
 
 struct Shell {
     con: Channel,
@@ -289,6 +297,33 @@ impl Shell {
                 let _ = self.con.send(&[console::CLEAR], Vec::new());
                 Ok(String::new())
             }
+            "pkg" => self.pkg(&args),
+            "update" => self.update(&args),
+            "win" | "linux" => {
+                let path = self.abs(arg(1)?);
+                let (mine, theirs) = Channel::create().map_err(|e| format!("{e}"))?;
+                let req = W::new(ctl::SPAWN).str(cmd).str(&path).str(&rest(2)).done();
+                let m = self.init.call(&req, alloc::vec![theirs.0]).map_err(|e| format!("init: {e}"))?;
+                let mut r = R::new(&m.data);
+                if r.u8() != Some(ctl::OK) {
+                    return Err(r.string().unwrap_or_default());
+                }
+                // Relay output until the program exits (its end of the channel closes).
+                let deadline = lumen_rt::deadline_after(120_000);
+                let mut pending = Vec::new();
+                while let Ok(m) = mine.recv_until(deadline) {
+                    pending.extend_from_slice(&m.data);
+                    while let Some(i) = pending.iter().position(|&b| b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=i).collect();
+                        self.out(String::from_utf8_lossy(&line[..line.len() - 1]).as_ref());
+                    }
+                }
+                if !pending.is_empty() {
+                    self.out(String::from_utf8_lossy(&pending).as_ref());
+                }
+                Ok(String::new())
+            }
+            "open" => self.init_call(W::new(ctl::LAUNCH).str(arg(1)?).str(&rest(2)).done()),
             other => Err(format!("{other}: command not found (try help)")),
         }
     }

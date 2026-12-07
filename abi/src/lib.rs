@@ -132,6 +132,12 @@ pub mod syscall {
     pub const PROCESS_LIST: u64 = 29;
     /// Test builds only: leave QEMU via isa-debug-exit (root handle required).
     pub const SYS_EXIT_QEMU: u64 = 30;
+    /// Spawn a static x86_64 Linux ELF under the Linux personality (Phase 5 v0 shim).
+    /// a0 = ELF VMO, a1 = handle ids ptr, a2 = count (handle 1 becomes stdout/stderr),
+    /// a3 = argv ptr (NUL-separated strings), a4 = argv byte length.
+    pub const PROCESS_SPAWN_LINUX: u64 = 31;
+    /// Fill a user buffer (≤ 4096 bytes) from the kernel DRBG.
+    pub const RANDOM: u64 = 32;
 
     // ── errors (returned as negated values) ──
     pub const ERR_BASE: u64 = u64::MAX - 4095;

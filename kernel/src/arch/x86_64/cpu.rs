@@ -37,6 +37,12 @@ pub fn rdtsc() -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
+/// CPUID.1:ECX.RDRAND[bit 30].
+pub fn has_rdrand() -> bool {
+    let r = core::arch::x86_64::__cpuid(1);
+    r.ecx & (1 << 30) != 0
+}
+
 pub fn cr2() -> u64 {
     let v;
     // SAFETY: reading CR2 has no side effects.

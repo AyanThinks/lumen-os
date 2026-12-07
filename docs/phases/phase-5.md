@@ -42,3 +42,29 @@ xtask                  keys, package/update building, FAT32 ESP, phase5 QEMU tes
 4. **Windows subset:** `win hello.exe`, `args.exe a b`, `heap.exe` (allocate and sort), `files.exe` (CreateFile/WriteFile/ReadFile round trip on Strata) and `time.exe` all print their expected output.
 5. **Linux subset:** `linux hello`, `linux args x y`, `linux malloc` (glibc malloc and free over brk/mmap) and `linux printf` (formatted output, TLS errno) all print their expected output. An unsupported syscall is reported, not silently faked.
 6. All Phase 1–4 tests still pass.
+
+## Results
+
+`cargo xtask test phase5` ran under QEMU with **TCG**, across **7 boots** of one writable FAT32 ESP image plus one Strata disk: **42 checks**.
+
+In the first full run, 41 passed. The one failure was a harness race: the test waited for init's "confirmed" log line *after* it had already been printed. The harness now checks lines it has already seen, and the final regression run is below. Host tests: `lumen-lpk` 4 (tamper, forgery, unlisted and unsafe paths, 2000 garbage inputs, long ustar paths), `lumen-fat` +1 (the ESP builder, cross-checked by the independent `fatfs` crate, plus in-place writes), and `lumen-ui` expressions.
+
+| Plan item | Outcome |
+|---|---|
+| 1. Packages | ✅ `pkg verify` accepts a signed package. It rejects one flipped payload bit (`SHA-256 mismatch: bin/hello`) and a package signed by another key (`signature does not verify`). Install / list / `open hello` (the app runs **from Strata**; it isn't in the initfs) / upgrade to v2 / `pkg rollback` to v1 / remove all work. |
+| 2. Update, success | ✅ `update apply` writes v2 into slot B. The next boot logs `trying pending slot b (attempt 1 of 3)` and `init: release slot build 2`, and init confirms it. The boot after that uses B as active with no trial. |
+| 3. Update, forced failure | ✅ v3 (an initfs without the file server, so it can never become healthy) is staged into slot A. Attempts 1, 2 and 3 run and are not confirmed (power is cut each time). On the 4th boot the loader logs `slot a failed 3 boot attempts: rolling back to slot b`, and the system comes up on build 2. A forged update is refused by `update apply`. A tampered slot manifest is refused by the loader (a new Phase 1 tamper case). |
+| 4. Windows subset | ✅ 6/6: `hello.exe`, `args.exe` (GetCommandLineA), `heap.exe` (HeapAlloc + sort), `files.exe` (CreateFileA/WriteFile/ReadFile round trip on Strata, and `GetLastError 2` for a missing file; the shell `cat`s the result), `time.exe` (Sleep(50) → 55 ms, QPF 1 MHz). `missing.exe` is **refused at load time** with `unsupported imports: kernel32.dll!GetVersion`. These are real PE32+ files from clang + lld-link, and the same files run on Windows. |
+| 5. Linux subset | ✅ 5/5 static glibc programs from `gcc -static`: puts; argv/envp; malloc over brk and mmap with a 50 000-element qsort; printf with floats plus uname, clock_gettime and TLS errno (`arch_prctl` FS base); and `fork` → `Function not implemented`, with the kernel logging the unsupported syscall. |
+
+**Engineering found on the way**
+- **x87/SSE state wasn't saved across context switches.** That was harmless while every Lumen process was soft-float, but wrong once glibc and clang-compiled code arrived. Threads now get an FXSAVE area, plus an FS base for TLS.
+- **The first A/B run timed out writing 9.5 MB to the ESP.** Every 60 KB chunk walked the cluster chain by reading the FAT one entry at a time through the disk. Now the FAT is cached in memory (read once, about 760 KB here) and contiguous clusters are merged into single writes.
+- The kernel enforces **W^X** for every user mapping, so `winrun` maps each PE section from its own VMO: it fills and patches through a writable staging view, then maps the final view RX or RW.
+
+**Stubbed or deferred (honest list)**
+- **Windows:** console programs using a ~25-function kernel32 subset. No GUI, no DLLs, no msvcrt, no threads, no SEH, no registry. This is **not Wine**, and the roadmap's "Wine runs a 20-app list" is **not met**. Wine needs a complete Linux personality first.
+- **Linux:** static binaries only. No files beyond stdio, no threads, signals, `fork`/`exec`, or dynamic linking. It is an **in-kernel shim**, a documented deviation from ADR-009 (user-space personality server) until syscall-forwarding IPC exists. An LTP-subset corpus was not attempted.
+- **Packages:** there's no Store or GUI, no delta updates, no dependency resolution, and installed apps don't appear in Start (launch them with `open`).
+- **Keys:** the development signing key is generated per build tree. Production key custody, rotation and revocation are not done.
+- **Boot.cfg** lives on the ESP. Settings has no "Roll back" UI yet (`update rollback` is the shell command).

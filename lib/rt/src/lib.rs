@@ -145,6 +145,13 @@ pub fn wait_one(h: &Handle, signals: u32, deadline: u64) -> Result<u32> {
     Ok(it[0].observed)
 }
 
+/// Fill `buf` from the kernel's ChaCha20 DRBG (RDRAND + TSC seeded).
+pub fn random(buf: &mut [u8]) {
+    for c in buf.chunks_mut(4096) {
+        let _ = sys::call2(abi::RANDOM, c.as_mut_ptr() as u64, c.len() as u64);
+    }
+}
+
 pub fn sleep_ms(ms: u64) {
     let _ = wait_many(&mut [], deadline_after(ms));
 }
@@ -328,6 +335,30 @@ impl Process {
             raw.as_ptr() as u64,
             raw.len() as u64,
             arg,
+        ));
+        if r.is_ok() {
+            for h in handles {
+                core::mem::forget(h);
+            }
+        }
+        r.map(|h| Process(Handle(h as u32)))
+    }
+    /// Spawn a static Linux ELF under the Linux personality; `handles[0]` becomes its stdout.
+    pub fn spawn_linux(elf: &Vmo, handles: Vec<Handle>, argv: &[&str]) -> Result<Process> {
+        let raw: Vec<u32> = handles.iter().map(Handle::raw).collect();
+        let mut args = Vec::new();
+        for a in argv {
+            args.extend_from_slice(a.as_bytes());
+            args.push(0);
+        }
+        let r = check(sys::call6(
+            abi::PROCESS_SPAWN_LINUX,
+            elf.0.raw() as u64,
+            raw.as_ptr() as u64,
+            raw.len() as u64,
+            args.as_ptr() as u64,
+            args.len() as u64,
+            0,
         ));
         if r.is_ok() {
             for h in handles {

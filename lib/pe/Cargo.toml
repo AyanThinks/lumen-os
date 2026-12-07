@@ -1,0 +1,6 @@
+[package]
+name = "lumen-pe"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "PE32+ image parser (sections, imports, base relocations); no_std, total on malformed input."

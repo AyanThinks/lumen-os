@@ -1,0 +1,15 @@
+[package]
+name = "lumen-bench"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "In-OS microbenchmarks: IPC call/reply latency (client + echo server), spawn."
+
+[[bin]]
+name = "bench"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }

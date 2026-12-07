@@ -14,3 +14,4 @@ bench = false
 [dependencies]
 lumen-rt = { path = "../../lib/rt" }
 lumen-proto = { path = "../../lib/proto" }
+lumen-lpk = { path = "../../lib/lpk" }

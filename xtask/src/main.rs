@@ -3,16 +3,26 @@
 //! ```text
 //! cargo xtask build            build user programs, initfs, kernel, loader; stage ESP + system disk
 //! cargo xtask run [--headless] [--fresh]   boot in QEMU (OVMF); --fresh recreates the system disk
-//! cargo xtask test [phase1|phase2|phase3|phase4]  automated QEMU tests (default: all)
+//! cargo xtask test [phase1|…|phase5]              automated QEMU tests (default: all)
+//! cargo xtask dist                                 reproducible bootable disk image (ESP + Strata), boot-tested
+//! cargo xtask bench                                IPC/spawn/boot in QEMU + Prism frame benchmarks
+//! cargo xtask fuzz [N]                              mutation-fuzz every untrusted-input parser (default 20000 cases each)
 //! cargo xtask clean            remove build outputs
 //! ```
 //! Environment: `LUMEN_OVMF_CODE`, `LUMEN_OVMF_VARS`, `LUMEN_QEMU`, `LUMEN_TEST_TIMEOUT` (s).
 
+mod bench;
 mod boottest;
+mod compat;
+mod dist;
+mod fuzz;
 mod image;
+mod keys;
 mod phase2;
 mod phase3;
 mod phase4;
+mod phase5;
+mod phase5_compat;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -74,8 +84,16 @@ fn main() -> ExitCode {
             {
                 failed.push(e);
             }
+            if matches!(which, "all" | "phase5")
+                && let Err(e) = phase5::run(&a)
+            {
+                failed.push(e);
+            }
             if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
         }),
+        Some("fuzz") => fuzz::run(args.get(1).and_then(|n| n.parse().ok()).unwrap_or(20_000)),
+        Some("bench") => bench::run(),
+        Some("dist") => dist::run(),
         Some("prism") => prism_tools(),
         Some("clean") => clean(),
         _ => return usage(),
@@ -137,7 +155,7 @@ pub fn kvm_available() -> bool {
 /// optionally the Strata system disk as a second virtio disk.
 pub fn qemu_base(esp: &Path, system_disk: Option<&Path>) -> Result<Command> {
     let (code, vars) = ovmf()?;
-    let vars_copy = out_dir().join(format!("OVMF_VARS-{}.fd", esp.file_name().unwrap().to_string_lossy()));
+    let vars_copy = out_dir().join(format!("OVMF_VARS-{}.fd", esp.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::copy(&vars, &vars_copy).map_err(|e| format!("copy OVMF vars: {e}"))?;
     let mut c = Command::new(std::env::var("LUMEN_QEMU").unwrap_or_else(|_| "qemu-system-x86_64".into()));
     c.args(["-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", "1", "-no-reboot"])
@@ -147,7 +165,12 @@ pub fn qemu_base(esp: &Path, system_disk: Option<&Path>) -> Result<Command> {
         .arg("-drive")
         .arg(format!("if=pflash,format=raw,file={}", vars_copy.display()))
         .arg("-drive")
-        .arg(format!("if=none,id=esp,format=raw,readonly=on,file=fat:{}", esp.display()))
+        .arg(if esp.is_file() {
+            // A real (writable) FAT32 ESP image: A/B updates rewrite boot.cfg and slot files.
+            format!("if=none,id=esp,format=raw,file={}", esp.display())
+        } else {
+            format!("if=none,id=esp,format=raw,readonly=on,file=fat:{}", esp.display())
+        })
         .args(["-device", "virtio-blk-pci,drive=esp,bootindex=0"]);
     if let Some(d) = system_disk {
         c.arg("-drive")
@@ -172,7 +195,7 @@ fn run(esp: &Path, disk: &Path, headless: bool) -> Result {
 }
 
 /// Host-side Prism artifacts: demo screenshot, animation frames, benchmark (with the 1440p gate).
-fn prism_tools() -> Result {
+pub fn prism_tools() -> Result {
     sh(Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())).current_dir(root()).args([
         "build",
         "--release",

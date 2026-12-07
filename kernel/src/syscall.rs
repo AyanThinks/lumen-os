@@ -21,6 +21,8 @@ use crate::object::vmo::Vmo;
 use crate::object::{Handle, KObj, irq};
 use crate::{kprintln, sched};
 
+mod linux;
+
 pub static COUNT: AtomicU64 = AtomicU64::new(0);
 pub static BOOT_UNIX: AtomicU64 = AtomicU64::new(0);
 const USER_LIMIT: u64 = 0x0000_8000_0000_0000;
@@ -143,6 +145,9 @@ pub fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
         f.rax = E_NOSYS;
         return frame;
     };
+    if p.linux.load(Ordering::Relaxed) {
+        return linux::dispatch(frame, &p);
+    }
     let (a0, a1, a2, a3, a4, a5) = (f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9);
     let cr3 = p.cr3;
     let r: Result<u64, u64> = match f.rax {
@@ -214,6 +219,15 @@ pub fn dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             write_struct(cr3, a1, &VmoInfo { size: v.size, phys: v.dma_phys() }).map(|_| 0)
         })(),
         PROCESS_SPAWN => spawn(&p, a0, a1, a2 as u32, a3, a4, a5),
+        PROCESS_SPAWN_LINUX => spawn_linux(&p, a0 as u32, a1, a2, a3, a4),
+        RANDOM => (|| {
+            if a1 > 4096 {
+                return Err(E_INVAL);
+            }
+            let mut b = vec![0u8; a1 as usize];
+            crate::rng::fill(&mut b);
+            write_user(cr3, a0, &b).map(|_| a1)
+        })(),
         PROCESS_KILL => match (|| {
             let h = p.get(a0 as u32)?;
             need(&h, R_MANAGE)?;
@@ -473,6 +487,36 @@ fn spawn(p: &Process, name_ptr: u64, name_len: u64, vmo_h: u32, hptr: u64, nh: u
     let handles: Vec<Handle> = ids.iter().map(|&id| p.take(id).unwrap()).collect();
     let child = process::spawn(&name, &elf, handles, arg)?;
     kprintln!("kernel: process {} ({}) started by {}", child.pid, child.name, p.name);
+    p.add_handle(Handle::new(KObj::Process(child))).map(u64::from)
+}
+
+fn spawn_linux(p: &Process, vmo_h: u32, hptr: u64, nh: u64, argv: u64, argv_len: u64) -> Result<u64, u64> {
+    if nh as usize > MAX_MSG_HANDLES || argv_len > 16 * 1024 {
+        return Err(E_INVAL);
+    }
+    let v = vmo_of(p, vmo_h, R_READ)?;
+    if v.size > 64 << 20 {
+        return Err(E_INVAL);
+    }
+    let mut elf = vec![0u8; v.size as usize];
+    v.read(0, &mut elf);
+    let raw = read_user(p.cr3, argv, argv_len as usize)?;
+    let args: Vec<alloc::string::String> = raw
+        .split(|&b| b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| alloc::string::String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let hraw = read_user(p.cr3, hptr, nh as usize * 4)?;
+    let ids: Vec<u32> = hraw.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+    for (i, &id) in ids.iter().enumerate() {
+        if ids[..i].contains(&id) {
+            return Err(E_INVAL);
+        }
+        need(&p.get(id)?, R_TRANSFER)?;
+    }
+    let handles: Vec<Handle> = ids.iter().map(|&id| p.take(id).unwrap()).collect();
+    let child = process::spawn_linux(&elf, handles, &args)?;
+    kprintln!("kernel: process {} ({}) started by {} (Linux personality)", child.pid, child.name, p.name);
     p.add_handle(Handle::new(KObj::Process(child))).map(u64::from)
 }
 
