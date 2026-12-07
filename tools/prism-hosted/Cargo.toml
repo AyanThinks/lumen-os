@@ -1,0 +1,13 @@
+[package]
+name = "prism-hosted"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+description = "Run the Prism compositor core on the host: demo scene to PNG, animation strips, benchmarks."
+
+[dependencies]
+lumen-prism = { path = "../../lib/prism" }
+lumen-glass = { path = "../../lib/glass" }
+lumen-proto = { path = "../../lib/proto" }
+png = "0.18"

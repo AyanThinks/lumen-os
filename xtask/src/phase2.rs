@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 use crate::image::{Artifacts, make_system_disk, stage_esp};
 use crate::{Result, kvm_available, out_dir, qemu_base};
 
-struct Session {
+pub(crate) struct Session {
     name: String,
     child: Child,
-    stdin: ChildStdin,
+    pub(crate) stdin: ChildStdin,
     rx: Receiver<String>,
-    log: Vec<String>,
+    pub(crate) log: Vec<String>,
     monitor: PathBuf,
     start: Instant,
 }
@@ -53,7 +53,7 @@ fn is_prompt(l: &str) -> bool {
 }
 
 impl Session {
-    fn boot(name: &str, esp: &Path, disk: &Path) -> Result<Session> {
+    pub(crate) fn boot(name: &str, esp: &Path, disk: &Path) -> Result<Session> {
         let monitor = out_dir().join(format!("monitor-{name}.sock"));
         let _ = std::fs::remove_file(&monitor);
         let mut cmd = qemu_base(esp, Some(disk))?;
@@ -93,7 +93,7 @@ impl Session {
         }
     }
 
-    fn wait_for(&mut self, what: &str, secs: u64, pred: impl Fn(&str) -> bool) -> Result<String> {
+    pub(crate) fn wait_for(&mut self, what: &str, secs: u64, pred: impl Fn(&str) -> bool) -> Result<String> {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while let Some(l) = self.next_line(deadline) {
             if pred(&l) {
@@ -103,12 +103,12 @@ impl Session {
         Err(format!("[{}] timed out after {secs}s waiting for {what}", self.name))
     }
 
-    fn wait_prompt(&mut self, secs: u64) -> Result {
+    pub(crate) fn wait_prompt(&mut self, secs: u64) -> Result {
         self.wait_for("shell prompt", secs, is_prompt).map(|_| ())
     }
 
     /// Type a command on the serial console; return the terminal's output lines (without prefix).
-    fn cmd(&mut self, c: &str, secs: u64) -> Result<Vec<String>> {
+    pub(crate) fn cmd(&mut self, c: &str, secs: u64) -> Result<Vec<String>> {
         self.stdin.write_all(format!("{c}\r").as_bytes()).map_err(|e| e.to_string())?;
         self.stdin.flush().ok();
         let echo = format!("[term] lumen$ {c}");
@@ -130,7 +130,7 @@ impl Session {
         }
     }
 
-    fn monitor(&self, command: &str) -> Result {
+    pub(crate) fn monitor(&self, command: &str) -> Result {
         let mut s = UnixStream::connect(&self.monitor).map_err(|e| format!("monitor: {e}"))?;
         s.set_read_timeout(Some(Duration::from_secs(20))).ok();
         let read_prompt = |s: &mut UnixStream| -> Result {
@@ -151,7 +151,7 @@ impl Session {
     }
 
     /// Type text on the emulated PS/2 keyboard.
-    fn type_keys(&self, text: &str) -> Result {
+    pub(crate) fn type_keys(&self, text: &str) -> Result {
         for ch in text.chars() {
             let k = match ch {
                 'a'..='z' | '0'..='9' => ch.to_string(),
@@ -166,7 +166,7 @@ impl Session {
         Ok(())
     }
 
-    fn wait_exit(&mut self, secs: u64) -> Option<i32> {
+    pub(crate) fn wait_exit(&mut self, secs: u64) -> Option<i32> {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < deadline {
             while let Ok(l) = self.rx.try_recv() {
@@ -190,7 +190,7 @@ impl Session {
         std::mem::take(&mut self.log)
     }
 
-    fn save_log(&self) {
+    pub(crate) fn save_log(&self) {
         let _ = std::fs::write(out_dir().join(format!("phase2-{}.log", self.name)), self.log.join("\n"));
     }
 }
@@ -202,17 +202,17 @@ impl Drop for Session {
     }
 }
 
-struct Report {
-    checks: Vec<(bool, String, String)>,
+pub(crate) struct Report {
+    pub(crate) checks: Vec<(bool, String, String)>,
 }
 
 impl Report {
-    fn check(&mut self, ok: bool, name: &str, detail: impl Into<String>) {
+    pub(crate) fn check(&mut self, ok: bool, name: &str, detail: impl Into<String>) {
         let d = detail.into();
         eprintln!("xtask: {} {name} — {d}", if ok { "PASS" } else { "FAIL" });
         self.checks.push((ok, name.into(), d));
     }
-    fn expect(&mut self, out: &Result<Vec<String>>, name: &str, needles: &[&str]) {
+    pub(crate) fn expect(&mut self, out: &Result<Vec<String>>, name: &str, needles: &[&str]) {
         match out {
             Ok(lines) => {
                 let text = lines.join("\n");
@@ -265,6 +265,11 @@ pub fn run(a: &Artifacts) -> Result {
         r.check(log.contains("fsd: mounted Strata at /"), "Strata mounted at / by fsd", "fsd log");
         r.check(log.contains("at /boot (read-only)"), "ESP (FAT) mounted at /boot over virtio", "fsd log");
         r.check(log.contains("ps2: keyboard ready"), "PS/2 keyboard driver in user space (IOAPIC IRQ1)", "ps2 log");
+        r.check(
+            log.contains("prism: desktop up") && log.contains("created surface"),
+            "terminal runs as a Prism client",
+            "prism log",
+        );
 
         let o = s.cmd("ls /", 60);
         r.expect(&o, "ls /", &["etc/", "home/", "boot/", "README.txt"]);
@@ -298,7 +303,7 @@ pub fn run(a: &Artifacts) -> Result {
         let o = s.cmd("cat /boot/lumen/cmdline", 60);
         r.expect(&o, "read a file from the ESP", &["test"]);
         let o = s.cmd("ps", 60);
-        r.expect(&o, "ps lists user-space services", &["init", "fsd", "blk0", "blk1", "term", "sh", "ps2"]);
+        r.expect(&o, "ps lists user-space services", &["init", "fsd", "blk0", "blk1", "term", "sh", "ps2", "prism"]);
         let o = s.cmd("crash blk", 60);
         r.expect(&o, "crash the disk drivers", &["killed 2 block driver(s)"]);
         let o = s.cmd("cat /docs/notes.txt", 90);
@@ -401,7 +406,11 @@ fn check_terminal_pixels(ppm: &Path, log: &[String]) -> Result<String> {
     }
     let img = crate::boottest::load_ppm(ppm)?;
     crate::boottest::save_png(&img, &out_dir().join("phase2-terminal.png"))?;
-    let line = log.iter().find(|l| l.contains("term: window x=")).ok_or("no window geometry in log")?;
+    let line = log
+        .iter()
+        .rev()
+        .find(|l| l.contains("prism: window 'Terminal - lsh' x="))
+        .ok_or("no terminal window geometry in the prism log")?;
     let num = |k: &str| -> i32 {
         line.split_whitespace().find_map(|t| t.strip_prefix(k)).and_then(|v| v.parse().ok()).unwrap_or(0)
     };

@@ -8,6 +8,7 @@ description = "CPU Liquid Glass renderer: squircles, layered shadows, backdrop b
 
 [dependencies]
 libm = "0.2"
+noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = ["regular", "bold", "size_16", "size_20", "unicode-basic-latin", "unicode-specials"] }
 
 [build-dependencies]
 serde_json = "1"

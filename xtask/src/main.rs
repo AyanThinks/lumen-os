@@ -3,7 +3,7 @@
 //! ```text
 //! cargo xtask build            build user programs, initfs, kernel, loader; stage ESP + system disk
 //! cargo xtask run [--headless] [--fresh]   boot in QEMU (OVMF); --fresh recreates the system disk
-//! cargo xtask test [phase1|phase2]         automated QEMU tests (default: all)
+//! cargo xtask test [phase1|phase2|phase3]         automated QEMU tests (default: all)
 //! cargo xtask clean            remove build outputs
 //! ```
 //! Environment: `LUMEN_OVMF_CODE`, `LUMEN_OVMF_VARS`, `LUMEN_QEMU`, `LUMEN_TEST_TIMEOUT` (s).
@@ -11,6 +11,7 @@
 mod boottest;
 mod image;
 mod phase2;
+mod phase3;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -62,8 +63,14 @@ fn main() -> ExitCode {
             {
                 failed.push(e);
             }
+            if matches!(which, "all" | "phase3")
+                && let Err(e) = phase3::run(&a)
+            {
+                failed.push(e);
+            }
             if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
         }),
+        Some("prism") => prism_tools(),
         Some("clean") => clean(),
         _ => return usage(),
     };
@@ -156,6 +163,37 @@ fn run(esp: &Path, disk: &Path, headless: bool) -> Result {
     eprintln!("xtask: booting Lumen in QEMU (serial log below; type in the window, or on this terminal for the shell)");
     let st = c.status().map_err(|e| format!("cannot start QEMU: {e}"))?;
     if st.success() || st.code() == Some(33) { Ok(()) } else { Err(format!("QEMU exited with {st}")) }
+}
+
+/// Host-side Prism artifacts: demo screenshot, animation frames, benchmark (with the 1440p gate).
+fn prism_tools() -> Result {
+    sh(Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())).current_dir(root()).args([
+        "build",
+        "--release",
+        "-p",
+        "prism-hosted",
+    ]))?;
+    let bin = root().join("target/release/prism-hosted");
+    let out = out_dir();
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    sh(Command::new(&bin).arg("demo").arg(out.join("prism-demo.png")))?;
+    sh(Command::new(&bin).arg("demo").arg(out.join("prism-demo-1440p.png")).args(["2560", "1440"]))?;
+    sh(Command::new(&bin).arg("anim").arg(out.join("prism-anim")))?;
+    let report = out.join("prism-bench.txt");
+    sh(Command::new(&bin).arg("bench").arg(&report))?;
+    let text = std::fs::read_to_string(&report).map_err(|e| e.to_string())?;
+    let line = text.lines().find(|l| l.starts_with("2560x1440")).ok_or("no 1440p benchmark line")?;
+    let cursor: f64 = line
+        .split("cursor move avg ")
+        .nth(1)
+        .and_then(|v| v.split(' ').next())
+        .and_then(|v| v.parse().ok())
+        .ok_or("parse")?;
+    if cursor > 2.0 {
+        return Err(format!("1440p cursor-move frame {cursor:.3} ms exceeds the 2 ms budget"));
+    }
+    println!("PASS 1440p cursor-move frame {cursor:.3} ms ≤ 2 ms (host CPU, release)");
+    Ok(())
 }
 
 fn clean() -> Result {

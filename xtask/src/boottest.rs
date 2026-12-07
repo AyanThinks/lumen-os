@@ -301,8 +301,8 @@ fn check_serial(log: &[(Duration, String)], kvm: bool) -> Result<Vec<Check>> {
 }
 
 pub struct Image {
-    w: usize,
-    h: usize,
+    pub w: usize,
+    pub h: usize,
     px: Vec<u8>,
 }
 

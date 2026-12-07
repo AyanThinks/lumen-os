@@ -1,15 +1,16 @@
-//! PS/2 keyboard driver (user space).
+//! PS/2 keyboard and mouse driver (user space).
 //!
 //! Capabilities received from init: the data port (0x60), the status/command port (0x64), the
-//! keyboard IRQ (ISA IRQ 1 via the IOAPIC) and a channel to the input consumer. Nothing else:
-//! a bug here cannot touch any other device or any memory but its own.
+//! keyboard and mouse IRQs (ISA IRQs 1 and 12 via the IOAPIC) and a channel to the input
+//! consumer (the compositor). Nothing else: a bug here cannot touch any other device or any
+//! memory but its own.
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
-use lumen_proto::input::{self, Key, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER};
-use lumen_rt::{Channel, FOREVER, IoPorts, Irq, Startup, println};
+use lumen_proto::input::{self, Key, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_SUPER, Pointer};
+use lumen_rt::{Channel, FOREVER, IoPorts, Irq, SIG_IRQ, Startup, WaitItem, println};
 
 lumen_rt::entry!(main);
 
@@ -41,6 +42,12 @@ impl Ctrl {
             }
         }
         None
+    }
+    /// Send a byte to the mouse (aux device) and wait for its ACK.
+    fn mouse_cmd(&self, b: u8) -> bool {
+        self.command(0xD4);
+        self.write_data(b);
+        self.read_data() == Some(0xFA)
     }
     fn flush(&self) {
         while self.cmd.inb(0x64) & 1 != 0 {
@@ -159,6 +166,7 @@ fn main(mut s: Startup) -> i64 {
     let ctrl = Ctrl { data: IoPorts(s.take(0)), cmd: IoPorts(s.take(1)) };
     let irq = Irq(s.take(2));
     let out = Channel(s.take(3));
+    let mouse_irq = s.handles.get_mut(4).and_then(Option::take).map(Irq);
 
     // Initialise the i8042: ports off, flush, IRQ1 on (keep translation to set 1), port 1 on.
     ctrl.command(0xAD);
@@ -166,29 +174,75 @@ fn main(mut s: Startup) -> i64 {
     ctrl.flush();
     ctrl.command(0x20);
     let cfg = ctrl.read_data().unwrap_or(0x45);
+    let want_mouse = mouse_irq.is_some();
+    let mut new_cfg = (cfg | 0x01 | 0x40) & !0x10;
+    new_cfg = if want_mouse { (new_cfg | 0x02) & !0x20 } else { new_cfg & !0x02 };
     ctrl.command(0x60);
-    ctrl.write_data((cfg | 0x01 | 0x40) & !0x02 & !0x10);
+    ctrl.write_data(new_cfg);
     ctrl.command(0xAE);
     ctrl.write_data(0xF4); // keyboard: enable scanning
     let _ack = ctrl.read_data();
+    let mut mouse_ok = false;
+    if want_mouse {
+        ctrl.command(0xA8); // enable the aux port
+        mouse_ok = ctrl.mouse_cmd(0xF6) && ctrl.mouse_cmd(0xF4); // defaults, then streaming on
+    }
     ctrl.flush();
     irq.ack();
-    println!("ps2: keyboard ready (config {:#04x})", cfg);
+    if let Some(m) = &mouse_irq {
+        m.ack();
+    }
+    println!("ps2: keyboard ready (config {:#04x}), mouse {}", cfg, if mouse_ok { "ready" } else { "absent" });
 
     let mut dec = Decoder::default();
+    let mut packet = [0u8; 3];
+    let mut idx = 0usize;
     loop {
-        if irq.wait(FOREVER).is_err() {
+        let mut items = alloc::vec![WaitItem { handle: irq.0.raw(), signals: SIG_IRQ, ..Default::default() }];
+        if let Some(m) = &mouse_irq {
+            items.push(WaitItem { handle: m.0.raw(), signals: SIG_IRQ, ..Default::default() });
+        }
+        if lumen_rt::wait_many(&mut items, FOREVER).is_err() {
             return 1;
         }
-        while ctrl.cmd.inb(0x64) & 1 != 0 {
+        loop {
+            let st = ctrl.cmd.inb(0x64);
+            if st & 1 == 0 {
+                break;
+            }
             let b = ctrl.data.inb(0x60);
-            if let Some(k) = dec.feed(b)
-                && out.send(&input::encode_key(&k), alloc::vec::Vec::new()).is_err()
-            {
+            let msg = if st & 0x20 != 0 {
+                // Mouse byte: assemble 3-byte packets; byte 0 always has bit 3 set (resync otherwise).
+                if idx == 0 && b & 0x08 == 0 {
+                    continue;
+                }
+                packet[idx] = b;
+                idx += 1;
+                if idx < 3 {
+                    continue;
+                }
+                idx = 0;
+                let [b0, b1, b2] = packet;
+                if b0 & 0xC0 != 0 {
+                    continue; // overflow: drop
+                }
+                let dx = b1 as i16 - (((b0 as i16) << 4) & 0x100);
+                let dy = b2 as i16 - (((b0 as i16) << 3) & 0x100);
+                input::encode_pointer(&Pointer { dx, dy: -dy, buttons: b0 & 7, wheel: 0 })
+            } else {
+                match dec.feed(b) {
+                    Some(k) => input::encode_key(&k),
+                    None => continue,
+                }
+            };
+            if out.send(&msg, alloc::vec::Vec::new()).is_err() {
                 println!("ps2: consumer gone, exiting");
                 return 0;
             }
         }
         irq.ack();
+        if let Some(m) = &mouse_irq {
+            m.ack();
+        }
     }
 }

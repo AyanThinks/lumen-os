@@ -127,11 +127,12 @@ impl Rect {
     }
 }
 
-/// An 0x00RRGGBB pixel buffer.
+/// An 0x00RRGGBB pixel buffer. All drawing is limited to `clip` (damage-limited composition).
 pub struct Canvas {
     pub w: i32,
     pub h: i32,
     pub px: Vec<u32>,
+    pub clip: Rect,
 }
 
 #[inline]
@@ -153,7 +154,20 @@ fn rgb_of(c: Rgba) -> (i32, i32, i32) {
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Canvas {
-        Canvas { w, h, px: vec![0; (w * h) as usize] }
+        Canvas { w, h, px: vec![0; (w * h) as usize], clip: Rect::new(0, 0, w, h) }
+    }
+    pub fn from_pixels(w: i32, h: i32, px: Vec<u32>) -> Canvas {
+        Canvas { w, h, px, clip: Rect::new(0, 0, w, h) }
+    }
+    /// The drawable area: bounds ∩ clip.
+    pub fn area(&self) -> Rect {
+        self.clip.intersect(&self.bounds()).unwrap_or_default()
+    }
+    pub fn set_clip(&mut self, r: Rect) {
+        self.clip = r;
+    }
+    pub fn reset_clip(&mut self) {
+        self.clip = self.bounds();
     }
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.w, self.h)
@@ -179,7 +193,7 @@ impl Canvas {
         self.px[i] = pack(mix(unpack(self.px[i]), rgb_of(c), a));
     }
     pub fn fill_rect(&mut self, r: Rect, c: Rgba) {
-        if let Some(r) = r.intersect(&self.bounds()) {
+        if let Some(r) = r.intersect(&self.area()) {
             for y in r.y..r.bottom() {
                 for x in r.x..r.right() {
                     self.blend(x, y, c, 256);
@@ -189,7 +203,7 @@ impl Canvas {
     }
     /// Copy a region from another canvas of the same size.
     pub fn copy_from(&mut self, src: &Canvas, r: Rect) {
-        if let Some(r) = r.intersect(&self.bounds()) {
+        if let Some(r) = r.intersect(&self.area()) {
             for y in r.y..r.bottom() {
                 let o = (y * self.w + r.x) as usize;
                 self.px[o..o + r.w as usize].copy_from_slice(&src.px[o..o + r.w as usize]);
@@ -329,7 +343,7 @@ impl Spans {
 /// Fill a squircle with a (possibly translucent) colour, anti-aliased.
 pub fn fill_shape(c: &mut Canvas, r: Rect, radius: f32, col: Rgba) {
     let sp = Spans::new(&Shape::new(r, radius));
-    let Some(clip) = r.inflate(1).intersect(&c.bounds()) else { return };
+    let Some(clip) = r.inflate(1).intersect(&c.area()) else { return };
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
             let cov = sp.cov(x, y);
@@ -344,7 +358,7 @@ pub fn fill_shape(c: &mut Canvas, r: Rect, radius: f32, col: Rgba) {
 pub fn stroke_shape(c: &mut Canvas, r: Rect, radius: f32, w: f32, col: Rgba) {
     let s = Shape::new(r, radius);
     let (outer, inner) = (Spans::new(&s), Spans::new(&s.inset(w)));
-    let Some(clip) = r.inflate(1).intersect(&c.bounds()) else { return };
+    let Some(clip) = r.inflate(1).intersect(&c.area()) else { return };
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
             let cov = outer.cov(x, y) - inner.cov(x, y);
@@ -375,7 +389,7 @@ pub fn shadow(c: &mut Canvas, r: Rect, radius: f32, level: usize, dark: bool) {
     let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
     let (cx, cy) = (r.x as f32 + hw, r.y as f32 + hh);
     let rad = radius.min(hw).min(hh);
-    let Some(clip) = r.inflate(reach).intersect(&c.bounds()) else { return };
+    let Some(clip) = r.inflate(reach).intersect(&c.area()) else { return };
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
             let cov = outer.cov(x, y);
@@ -557,7 +571,7 @@ pub fn glass_with(c: &mut Canvas, r: Rect, st: &GlassStyle, backdrop: Option<&Ba
             Some(&owned)
         }
     };
-    let Some(clip) = r.inflate(1).intersect(&c.bounds()) else { return };
+    let Some(clip) = r.inflate(1).intersect(&c.area()) else { return };
     let span = (r.w + r.h).max(1) as f32;
     for y in clip.y..clip.bottom() {
         for x in clip.x..clip.right() {
@@ -626,6 +640,297 @@ pub fn logo(c: &mut Canvas, cx: i32, top: i32, size: i32) {
                 if cov > 0 {
                     c.blend(x, y, Rgba::rgb(shade.0 as u8, shade.1 as u8, shade.2 as u8), cov);
                 }
+            }
+        }
+    }
+}
+
+// ── text (Noto Sans Mono, SIL OFL) ──────────────────────────────────────────
+
+pub use noto_sans_mono_bitmap::{FontWeight, RasterHeight};
+
+/// Advance width of one character cell.
+pub fn text_cell(size: RasterHeight) -> i32 {
+    noto_sans_mono_bitmap::get_raster_width(FontWeight::Regular, size) as i32
+}
+
+pub fn text_width(s: &str, size: RasterHeight) -> i32 {
+    s.chars().count() as i32 * text_cell(size)
+}
+
+/// Draw `s` with its top-left at (x, y); returns the x after the last glyph.
+pub fn text(c: &mut Canvas, x: i32, y: i32, s: &str, col: Rgba, weight: FontWeight, size: RasterHeight) -> i32 {
+    let cw = text_cell(size);
+    let area = c.area();
+    let mut x = x;
+    for ch in s.chars() {
+        let g = noto_sans_mono_bitmap::get_raster(ch, weight, size)
+            .or_else(|| noto_sans_mono_bitmap::get_raster('?', weight, size));
+        if let Some(g) = g {
+            let gr = Rect::new(x, y, g.width() as i32, g.height() as i32);
+            if gr.intersect(&area).is_some() {
+                for (dy, row) in g.rows().enumerate() {
+                    for (dx, &a) in row.iter().enumerate() {
+                        let (px, py) = (x + dx as i32, y + dy as i32);
+                        if a > 0 && area.contains(px, py) {
+                            c.blend(px, py, col, a as i32 * 256 / 255);
+                        }
+                    }
+                }
+            }
+        }
+        x += cw;
+    }
+    x
+}
+
+/// Draw text into an ARGB surface (alpha = glyph coverage), for client buffers.
+#[allow(clippy::too_many_arguments)]
+pub fn text_argb(
+    buf: &mut [u32],
+    w: i32,
+    h: i32,
+    x: i32,
+    y: i32,
+    s: &str,
+    col: Rgba,
+    weight: FontWeight,
+    size: RasterHeight,
+) -> i32 {
+    let cw = text_cell(size);
+    let mut x = x;
+    for ch in s.chars() {
+        let g = noto_sans_mono_bitmap::get_raster(ch, weight, size)
+            .or_else(|| noto_sans_mono_bitmap::get_raster('?', weight, size));
+        if let Some(g) = g {
+            for (dy, row) in g.rows().enumerate() {
+                for (dx, &a) in row.iter().enumerate() {
+                    let (px, py) = (x + dx as i32, y + dy as i32);
+                    if a > 0 && px >= 0 && py >= 0 && px < w && py < h {
+                        let a = (a as i32 * col.a / 256).min(255) as u32;
+                        let i = (py * w + px) as usize;
+                        let old = buf[i] >> 24;
+                        if a >= old {
+                            buf[i] = (a << 24) | col.packed();
+                        }
+                    }
+                }
+            }
+        }
+        x += cw;
+    }
+    x
+}
+
+/// Fill a rectangle of an ARGB surface.
+pub fn fill_argb(buf: &mut [u32], w: i32, h: i32, r: Rect, col: Rgba) {
+    let Some(r) = r.intersect(&Rect::new(0, 0, w, h)) else { return };
+    let v = ((col.a.clamp(0, 255) as u32) << 24) | col.packed();
+    for y in r.y..r.bottom() {
+        let o = (y * w) as usize;
+        buf[o + r.x as usize..o + r.right() as usize].fill(v);
+    }
+}
+
+// ── compositor helpers ──────────────────────────────────────────────────────
+
+/// Blend an ARGB surface (alpha in the top byte, non-premultiplied) onto the canvas at (x, y).
+pub fn blend_argb(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, src: &[u32]) {
+    let Some(r) = Rect::new(x, y, w, h).intersect(&c.area()) else { return };
+    for yy in r.y..r.bottom() {
+        let so = ((yy - y) * w) as usize;
+        let d = (yy * c.w) as usize;
+        for xx in r.x..r.right() {
+            let p = src[so + (xx - x) as usize];
+            let a = (p >> 24) as i32;
+            if a == 0 {
+                continue;
+            }
+            let i = d + xx as usize;
+            if a >= 255 {
+                c.px[i] = p & 0xFF_FFFF;
+            } else {
+                c.px[i] = pack(mix(unpack(c.px[i]), unpack(p), a * 256 / 255));
+            }
+        }
+    }
+}
+
+/// A precomputed layered shadow (alpha mask) for a rounded rectangle of a given size.
+pub struct ShadowMask {
+    pub w: i32,
+    pub h: i32,
+    pub reach: i32,
+    alpha: Vec<u8>,
+}
+
+impl ShadowMask {
+    pub fn new(w: i32, h: i32, radius: f32, level: usize, dark: bool) -> ShadowMask {
+        let layers = SHADOW_LEVELS[level.min(4)];
+        let reach = layers.iter().map(|l| (l[0] + l[1]) as i32).max().unwrap_or(0);
+        let (mw, mh) = (w + 2 * reach, h + 2 * reach);
+        let mut alpha = vec![0u8; (mw * mh).max(0) as usize];
+        let r = Rect::new(reach, reach, w, h);
+        let outer = Spans::new(&Shape::new(r, radius));
+        let mul = if dark { SHADOW_DARK_MUL_256 as f32 / 256.0 } else { 1.0 };
+        let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+        let (cx, cy) = (r.x as f32 + hw, r.y as f32 + hh);
+        let rad = radius.min(hw).min(hh);
+        for y in 0..mh {
+            for x in 0..mw {
+                let cov = outer.cov(x, y);
+                if cov >= 256 {
+                    continue;
+                }
+                let mut a = 0.0f32;
+                for &[oy, blur, spread, al] in layers {
+                    let d = rbox_dist(x as f32 + 0.5, y as f32 + 0.5 - oy, cx, cy, hw + spread, hh + spread, rad);
+                    let k = (1.0 - d / blur).clamp(0.0, 1.0);
+                    a += al * mul * k * k;
+                }
+                alpha[(y * mw + x) as usize] = ((a.min(0.9) * 255.0) as i32 * (256 - cov) / 256) as u8;
+            }
+        }
+        ShadowMask { w, h, reach, alpha }
+    }
+
+    /// Bounds of the shadow for a window at (x, y).
+    pub fn bounds(&self, x: i32, y: i32) -> Rect {
+        Rect::new(x - self.reach, y - self.reach, self.w + 2 * self.reach, self.h + 2 * self.reach)
+    }
+
+    pub fn draw(&self, c: &mut Canvas, x: i32, y: i32) {
+        let b = self.bounds(x, y);
+        let Some(r) = b.intersect(&c.area()) else { return };
+        for yy in r.y..r.bottom() {
+            let mo = ((yy - b.y) * b.w) as usize;
+            for xx in r.x..r.right() {
+                let a = self.alpha[mo + (xx - b.x) as usize] as i32;
+                if a > 0 {
+                    let i = (yy * c.w + xx) as usize;
+                    let p = unpack(c.px[i]);
+                    c.px[i] = pack((p.0 * (256 - a) / 256, p.1 * (256 - a) / 256, p.2 * (256 - a) / 256));
+                }
+            }
+        }
+    }
+}
+
+/// Original pointer artwork: a rounded arrow, white with a dark outline and soft shadow (16×24).
+pub const CURSOR_W: i32 = 18;
+pub const CURSOR_H: i32 = 26;
+
+fn in_arrow(x: f32, y: f32) -> bool {
+    // Arrow polygon (tip at 0,0): left edge, bottom-left notch, tail, right edge.
+    let pts: [(f32, f32); 7] =
+        [(0.0, 0.0), (0.0, 19.0), (4.5, 15.0), (8.0, 22.0), (11.0, 20.5), (7.5, 13.8), (13.5, 13.8)];
+    let mut inside = false;
+    let n = pts.len();
+    for i in 0..n {
+        let (x1, y1) = pts[i];
+        let (x2, y2) = pts[(i + 1) % n];
+        if (y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1 {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// Draw the pointer with its hotspot at (x, y).
+pub fn cursor(c: &mut Canvas, x: i32, y: i32) {
+    let area = c.area();
+    for dy in -2..CURSOR_H {
+        for dx in -2..CURSOR_W {
+            let (px, py) = (x + dx, y + dy);
+            if !area.contains(px, py) {
+                continue;
+            }
+            // 4×4 supersampling for the body and a 1.4 px outline.
+            let (mut body, mut outline, mut shadow) = (0, 0, 0);
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (fx, fy) = (dx as f32 + (sx as f32 + 0.5) / 4.0, dy as f32 + (sy as f32 + 0.5) / 4.0);
+                    if in_arrow(fx - 1.0, fy - 1.0) {
+                        body += 1;
+                    }
+                    let near = [
+                        (-1.4f32, 0.0f32),
+                        (1.4, 0.0),
+                        (0.0, -1.4),
+                        (0.0, 1.4),
+                        (1.0, 1.0),
+                        (-1.0, -1.0),
+                        (1.0, -1.0),
+                        (-1.0, 1.0),
+                    ]
+                    .iter()
+                    .any(|(ox, oy)| in_arrow(fx - 1.0 + ox, fy - 1.0 + oy));
+                    if near {
+                        outline += 1;
+                    }
+                    if in_arrow(fx - 2.5, fy - 3.0) {
+                        shadow += 1;
+                    }
+                }
+            }
+            if shadow > 0 {
+                c.blend(px, py, Rgba::rgb(0, 0, 0), shadow * 4 * 60 / 256);
+            }
+            if outline > 0 {
+                c.blend(px, py, Rgba::rgb(20, 20, 28), outline * 16);
+            }
+            if body > 0 {
+                c.blend(px, py, Rgba::rgb(255, 255, 255), body * 16);
+            }
+        }
+    }
+}
+
+/// Draw `src` (w×h, 0x00RRGGBB) scaled into `dst` with a "genie" funnel: at progress `t` (0..1)
+/// rows nearer the target narrow faster, converging on `target` (e.g. a taskbar icon).
+/// `t = 0` draws the plain scaled image into `dst`.
+pub fn genie(c: &mut Canvas, src: &Canvas, dst: Rect, target: Rect, t: f32) {
+    let t = t.clamp(0.0, 1.0);
+    let area = c.area();
+    let (tcx, tw) = (target.x as f32 + target.w as f32 / 2.0, target.w as f32);
+    let top = dst.y as f32 + (target.y as f32 - dst.y as f32) * t * t;
+    let bottom = dst.bottom() as f32 + (target.bottom() as f32 - dst.bottom() as f32) * t;
+    let height = (bottom - top).max(1.0);
+    for py in (top as i32).max(area.y)..(bottom as i32 + 1).min(area.bottom()) {
+        let v = ((py as f32 + 0.5 - top) / height).clamp(0.0, 1.0);
+        // The funnel: lower rows are pulled toward the target more strongly.
+        let pull = (t * (0.35 + 0.65 * v) * 1.6).min(1.0);
+        let half = (dst.w as f32 / 2.0) * (1.0 - pull) + (tw / 2.0) * pull;
+        let cx = (dst.x as f32 + dst.w as f32 / 2.0) * (1.0 - pull) + tcx * pull;
+        let (x0, x1) = (cx - half, cx + half);
+        let sy = ((v * src.h as f32) as i32).clamp(0, src.h - 1);
+        for px in (x0 as i32).max(area.x)..(x1 as i32 + 1).min(area.right()) {
+            let u = ((px as f32 + 0.5 - x0) / (x1 - x0).max(1.0)).clamp(0.0, 0.999);
+            let sx = (u * src.w as f32) as i32;
+            let p = src.px[(sy * src.w + sx) as usize];
+            c.px[(py * c.w + px) as usize] = p;
+        }
+    }
+}
+
+/// Fill a squircle into an ARGB surface (alpha = coverage × colour alpha).
+pub fn fill_shape_argb(buf: &mut [u32], w: i32, h: i32, r: Rect, radius: f32, col: Rgba) {
+    let sp = Spans::new(&Shape::new(r, radius));
+    let Some(clip) = r.inflate(1).intersect(&Rect::new(0, 0, w, h)) else { return };
+    for y in clip.y..clip.bottom() {
+        for x in clip.x..clip.right() {
+            let cov = sp.cov(x, y);
+            if cov > 0 {
+                let a = ((cov * col.a / 256) * 255 / 256) as u32;
+                let i = (y * w + x) as usize;
+                let old = buf[i];
+                let oa = old >> 24;
+                // Source-over in ARGB (non-premultiplied, approximate for our UI content).
+                let na = a + oa * (255 - a) / 255;
+                let mixc = |s: u32, d: u32| (s * a + d * oa * (255 - a) / 255).checked_div(na).unwrap_or(0);
+                let (sr, sg, sb) = (col.r as u32, col.g as u32, col.b as u32);
+                let (dr, dg, db) = ((old >> 16) & 255, (old >> 8) & 255, old & 255);
+                buf[i] = (na << 24) | (mixc(sr, dr) << 16) | (mixc(sg, dg) << 8) | mixc(sb, db);
             }
         }
     }

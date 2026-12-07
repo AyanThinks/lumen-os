@@ -5,8 +5,8 @@ on:
   pull_request:
 
 env:
-  USER_PKGS: -p lumen-init -p lumen-fsd -p lumen-term -p lumen-sh -p lumen-virtio-blk -p lumen-ps2 -p lumen-user-selftest -p lumen-rt
-  HOST_PKGS: -p lumen-abi -p lumen-elf -p lumen-proto -p lumen-strata -p lumen-fat -p lumen-glass
+  USER_PKGS: -p lumen-init -p lumen-fsd -p lumen-term -p lumen-sh -p lumen-virtio-blk -p lumen-ps2 -p lumen-user-selftest -p lumen-rt -p lumen-prism-service
+  HOST_PKGS: -p lumen-abi -p lumen-elf -p lumen-proto -p lumen-strata -p lumen-fat -p lumen-glass -p lumen-prism
 
 jobs:
   specs:
@@ -36,14 +36,16 @@ jobs:
           set -e
           Z=0000000000000000000000000000000000000000000000000000000000000000
           cargo clippy --release --target x86_64-unknown-none $USER_PKGS -- -D warnings
-          cargo clippy --all-targets -p xtask $HOST_PKGS -- -D warnings
+          cargo clippy --all-targets -p xtask -p prism-hosted $HOST_PKGS -- -D warnings
           (cd kernel && cargo clippy --release -- -D warnings)
           (cd boot/lumen-boot && LUMEN_KERNEL_SHA256=$Z LUMEN_INITFS_SHA256=$Z cargo clippy --release --target x86_64-unknown-uefi -- -D warnings)
-      - name: Host tests (ELF, ABI, protocols, FAT vs fatfs, Strata unit + model + 2000-scenario crash torture)
+      - name: Host tests (ELF, ABI, protocols, FAT vs fatfs, Strata incl. crash torture, Prism WM/damage/goldens)
         run: cargo test $HOST_PKGS
+      - name: Prism on the host (demo, animation frames, benchmark with the 1440p cursor-frame budget)
+        run: cargo xtask prism
 
   qemu:
-    name: QEMU system tests (Phase 1 boot/visual/tamper + Phase 2 drivers, fs, terminal, power cut)
+    name: QEMU system tests (Phase 1 boot/visual/tamper, Phase 2 drivers/fs/power cut, Phase 3 desktop)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

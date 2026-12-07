@@ -255,6 +255,22 @@ pub mod console {
     pub const PROMPT: u8 = 4; // sh → term: string (prompt; also marks "ready for input")
 }
 
+/// Display protocol (clients ↔ Prism). Surfaces are shared-memory ARGB buffers (0xAARRGGBB,
+/// non-premultiplied) that Prism allocates and both sides map; window chrome is drawn by Prism.
+pub mod display {
+    // client → Prism
+    pub const CREATE: u8 = 1; // str title, u32 w, u32 h → SURFACE
+    pub const COMMIT: u8 = 2; // u32 surface, i32 x, i32 y, i32 w, i32 h (damage, content coords)
+    pub const DESTROY: u8 = 3; // u32 surface
+    pub const SET_TITLE: u8 = 4; // u32 surface, str
+    // Prism → client
+    pub const SURFACE: u8 = 20; // u32 surface, u32 w, u32 h + handle: buffer VMO
+    pub const KEY: u8 = 21; // u32 surface, then input::Key fields (u16 code, u8 pressed, u32 ch, u8 mods)
+    pub const RESIZE: u8 = 22; // u32 surface, u32 w, u32 h + handle: new buffer VMO
+    pub const CLOSE: u8 = 23; // u32 surface
+    pub const FOCUS: u8 = 24; // u32 surface, u8 focused
+}
+
 /// Control requests to init (from the shell and fsd).
 pub mod init {
     pub const PS: u8 = 1; // → OK string table

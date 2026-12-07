@@ -1,5 +1,5 @@
 # term
 
-**Status:** partial (no ANSI escape sequences; superseded by the Phase 4 Terminal app)
+**Status:** partial (Prism client; no ANSI escape sequences)
 
-A glass terminal on the framebuffer. It draws a Liquid Glass window and Noto Sans Mono text (OFL), with line editing and history. Input comes from the PS/2 driver and the serial port, and lines are mirrored to the kernel log for automation.
+The terminal is a Prism client. It draws Noto Sans Mono text (OFL) into its shared surface over a transparent background, and Prism draws the glass window. It has line editing and history and handles resize. Keys arrive from Prism; the serial port is also read for automation. Lines are mirrored to the kernel log.

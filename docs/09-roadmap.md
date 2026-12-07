@@ -7,7 +7,7 @@ Every phase ends with runnable, tested artifacts. Each phase states **implemente
 | **0** | Specs, tokens, shortcut map, threat model, repo | ✅ Docs complete. Tokens and shortcut validators pass in CI, with regression tests. | done |
 | **1** | Bootable minimal kernel in QEMU | ✅ See [Phase 1 results](#phase-1-results) | done |
 | **2** | Drivers, FS, basic terminal | ✅ [Results](phases/phase-2.md#results). virtio-blk and PS/2 in user space; Strata v0 passes the crash suite; FAT (read-only) at /boot; glass terminal and shell. NVMe, xHCI, virtio-net and FAT writing were deferred, as planned in the phase doc. | done |
-| **3** | Prism + Liquid Glass + WM, demo scene | Hosted mode first, then on Lumen via virtio-gpu. Demo: wallpaper + 4 glass windows + taskbar mock. Golden images for radii/borders. Frame-time HUD. Glass ≤ 2 ms at 1440p on reference iGPU (measured on host). | multiple passes |
+| **3** | Prism + Liquid Glass + WM, demo scene | ✅ [Results](phases/phase-3.md#results). CPU reference renderer, both hosted and in the OS. The GPU backend was deferred with its rationale documented, so the GPU budget is not measured. | done |
 | **4** | Desktop shell + core apps | Start/Gallery, Control Center with edit mode, taskbar, shortcut engine (checklist §5 of docs/05), notifications, Settings, Files, Terminal, Text, Calculator, Capture, Clipboard. | largest phase |
 | **5** | Packages, Windows compat, updates | lpk + pkgd. Linux ABI subset runs a corpus. Wine runs a defined 20-app list. A/B update with forced-failure rollback test. | very large |
 | **6** | Hardening, perf, installer, ISO | IPC/boot/frame benchmarks gated in CI. Fuzzing. Installer. Reproducible ISO. aarch64 bring-up. | large |

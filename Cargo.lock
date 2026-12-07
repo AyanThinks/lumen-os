@@ -329,6 +329,7 @@ name = "lumen-glass"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "noto-sans-mono-bitmap",
  "serde_json",
 ]
 
@@ -336,6 +337,26 @@ dependencies = [
 name = "lumen-init"
 version = "0.1.0"
 dependencies = [
+ "lumen-proto",
+ "lumen-rt",
+]
+
+[[package]]
+name = "lumen-prism"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "lumen-glass",
+ "lumen-proto",
+ "png",
+]
+
+[[package]]
+name = "lumen-prism-service"
+version = "0.1.0"
+dependencies = [
+ "lumen-glass",
+ "lumen-prism",
  "lumen-proto",
  "lumen-rt",
 ]
@@ -458,6 +479,16 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "prism-hosted"
+version = "0.1.0"
+dependencies = [
+ "lumen-glass",
+ "lumen-prism",
+ "lumen-proto",
+ "png",
 ]
 
 [[package]]

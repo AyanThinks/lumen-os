@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::{Result, out_dir, root, sh};
 
 /// User programs packed into the initfs as /bin/<name>.
-pub const PROGRAMS: [(&str, &str); 7] = [
+pub const PROGRAMS: [(&str, &str); 8] = [
+    ("prism", "lumen-prism-service"),
     ("init", "lumen-init"),
     ("fsd", "lumen-fsd"),
     ("term", "lumen-term"),

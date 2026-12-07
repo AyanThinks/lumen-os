@@ -15,9 +15,10 @@ It ships with no ads, no forced updates, and no telemetry by default.
 | 0: specs, tokens, shortcut map | ✅ approved |
 | 1: bootable kernel in QEMU | ✅ complete ([results](docs/09-roadmap.md#phase-1-results)) |
 | **2: drivers, filesystem, terminal** | ✅ **complete**. It's a capability microkernel with user-space drivers (virtio-blk with MSI-X, PS/2), the Strata CoW filesystem with snapshots, the ESP at `/boot`, a glass terminal and a shell. Crashed drivers are restarted, and data survives power cuts. [Results](docs/phases/phase-2.md#results). |
-| 3: compositor + glass renderer + WM | next |
+| **3: compositor + glass renderer + WM** | ✅ **complete**. Prism display server with server-side Liquid Glass chrome, damage tracking and glass caches, PS/2 mouse, snapping, genie minimize and taskbar; the terminal is a client. CPU renderer only. [Results](docs/phases/phase-3.md#results). |
+| 4: desktop shell + core apps | next |
 
-![Phase 2: glass terminal on Lumen, captured by the automated test](docs/img/phase2-terminal.png)
+![Phase 3: the Prism desktop on Lumen in QEMU, captured by the automated test](docs/img/phase3-desktop-qemu.png)
 
 ## Build, run, test (Phase 1)
 
@@ -34,6 +35,9 @@ cargo xtask run             # boot in a QEMU window; type in the window or on th
 ```
 ```bash
 cargo xtask run --headless  # same, no window
+```
+```bash
+cargo xtask prism           # host: Prism demo PNGs, animation frames, frame-time benchmark
 ```
 
 `cargo xtask test` writes its screenshots, logs and reports to `target/lumen/`. Host tests: `cargo test -p lumen-strata -p lumen-fat -p lumen-proto -p lumen-abi -p lumen-elf -p lumen-glass`. That includes the Strata crash torture suite; set `STRATA_TORTURE=20000` for the long soak.

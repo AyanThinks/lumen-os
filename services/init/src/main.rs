@@ -25,6 +25,8 @@ lumen_rt::entry!(main);
 /// fsd control messages (init → fsd).
 pub const FSD_NEW_CLIENT: u8 = 10;
 pub const FSD_DISK: u8 = 11;
+/// prism control messages (init → prism).
+pub const PRISM_NEW_CLIENT: u8 = 10;
 
 fn tar_find<'a>(tar: &'a [u8], path: &str) -> Option<&'a [u8]> {
     let mut off = 0usize;
@@ -278,22 +280,32 @@ fn main(mut s: Startup) -> i64 {
     fsd_handles.extend(disk_channels);
     let _fsd = init.spawn("fsd", "bin/fsd", fsd_handles, ndisks).map_err(|e| println!("init: {}", e));
 
-    // ── input, terminal, shell ──
-    let (kbd_drv, kbd_term) = Channel::create().unwrap();
+    // ── input, display server, terminal, shell ──
+    let (input_drv, input_prism) = Channel::create().unwrap();
     let ps2 = (|| -> Result<Process, String> {
         let p60 = init.root.ioports(0x60, 1).map_err(|e| format!("{e}"))?;
         let p64 = init.root.ioports(0x64, 1).map_err(|e| format!("{e}"))?;
         let irq = init.root.isa_irq(1).map_err(|e| format!("{e}"))?;
-        init.spawn("ps2", "bin/ps2", alloc::vec![p60.0, p64.0, irq.0, kbd_drv.0], 0)
+        let mouse = init.root.isa_irq(12).map_err(|e| format!("{e}"))?;
+        init.spawn("ps2", "bin/ps2", alloc::vec![p60.0, p64.0, irq.0, input_drv.0, mouse.0], 0)
     })();
     if let Err(e) = &ps2 {
         println!("init: ps2: {}", e);
     }
+    let (prism_ctl, prism_ctl_remote) = Channel::create().unwrap();
+    let prism = (|| -> Result<Process, String> {
+        let fb = init.root.framebuffer().map_err(|e| format!("{e}"))?;
+        init.spawn("prism", "bin/prism", alloc::vec![fb.0, input_prism.0, prism_ctl_remote.0], 0)
+    })();
+    if let Err(e) = &prism {
+        println!("init: prism: {}", e);
+    }
     let (con_term, con_sh) = Channel::create().unwrap();
     let term = (|| -> Result<Process, String> {
-        let fb = init.root.framebuffer().map_err(|e| format!("{e}"))?;
+        let (disp_client, disp_server) = Channel::create().map_err(|e| format!("{e}"))?;
+        prism_ctl.send(&[PRISM_NEW_CLIENT], alloc::vec![disp_server.0]).map_err(|e| format!("{e}"))?;
         let serial = init.root.ioports(0x3F8, 8).map_err(|e| format!("{e}"))?;
-        init.spawn("term", "bin/term", alloc::vec![fb.0, kbd_term.0, con_term.0, serial.0], 0)
+        init.spawn("term", "bin/term", alloc::vec![disp_client.0, con_term.0, serial.0], 0)
     })();
     if let Err(e) = &term {
         println!("init: term: {}", e);

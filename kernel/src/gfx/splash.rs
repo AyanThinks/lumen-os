@@ -72,7 +72,7 @@ pub fn draw(fbinfo: &Framebuffer) -> Option<CardGeometry> {
 pub fn progress(done: u32, total: u32) {
     let g = SPLASH.lock();
     let Some(s) = g.as_ref() else { return };
-    let mut c = Canvas { w: s.pill.w, h: s.pill.h, px: s.base.clone() };
+    let mut c = Canvas::from_pixels(s.pill.w, s.pill.h, s.base.clone());
     let fill_to = s.pill.x as f32 + s.pill.w as f32 * done.min(total) as f32 / total.max(1) as f32;
     for y in 0..c.h {
         for x in 0..c.w {
