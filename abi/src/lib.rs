@@ -247,6 +247,8 @@ pub mod syscall {
         pub context_switches: u64,
         pub syscalls: u64,
         pub irqs: u64,
+        /// Wall-clock time at boot (Unix seconds, UTC, from the CMOS RTC; 0 if unavailable).
+        pub boot_unix: u64,
     }
 
     pub const PROC_RUNNING: u32 = 0;

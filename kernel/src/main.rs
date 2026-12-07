@@ -194,6 +194,9 @@ fn kmain(bi: &BootInfo) -> ! {
         ti.tsc_mhz
     );
     kprintln!("kernel: syscall entry ok (LSTAR, SFMASK IF|DF|TF|AC|NT)");
+    let now = arch::rtc::read_unix();
+    syscall::BOOT_UNIX.store(now.saturating_sub(TICKS.load(Ordering::Relaxed) / 1000), Ordering::Relaxed);
+    kprintln!("kernel: rtc {} (unix seconds, UTC)", now);
     step(6);
 
     // Preemption self-test: two CPU-bound kernel threads that never yield.

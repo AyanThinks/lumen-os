@@ -1,0 +1,9 @@
+[package]
+name = "lumen-shortcuts"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Shortcut engine: presets compiled from config/shortcuts/*.toml, chord normalisation, matching, conflict rules R1–R7."
+
+[build-dependencies]
+toml = "0.8"
