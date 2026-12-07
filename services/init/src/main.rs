@@ -295,7 +295,9 @@ fn main(mut s: Startup) -> i64 {
     let (prism_ctl, prism_ctl_remote) = Channel::create().unwrap();
     let prism = (|| -> Result<Process, String> {
         let fb = init.root.framebuffer().map_err(|e| format!("{e}"))?;
-        init.spawn("prism", "bin/prism", alloc::vec![fb.0, input_prism.0, prism_ctl_remote.0], 0)
+        let (fs_client, fs_server) = Channel::create().map_err(|e| format!("{e}"))?;
+        fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![fs_server.0]).map_err(|e| format!("{e}"))?;
+        init.spawn("prism", "bin/prism", alloc::vec![fb.0, input_prism.0, prism_ctl_remote.0, fs_client.0], 0)
     })();
     if let Err(e) = &prism {
         println!("init: prism: {}", e);
@@ -328,6 +330,9 @@ fn main(mut s: Startup) -> i64 {
         Err(e) => println!("init: sh: {}", e),
     }
     println!("init: system up ({} disk(s)); supervising", disks.len());
+    // Apps launched on Prism's behalf: (process, channels init keeps open for them).
+    let mut apps: Vec<(Process, Vec<Channel>)> = Vec::new();
+    let mut extra_sh: Vec<Channel> = Vec::new();
 
     // ── supervision loop ──
     loop {
@@ -345,6 +350,16 @@ fn main(mut s: Startup) -> i64 {
         }
         items.push(WaitItem { handle: fsd_ctl.0.raw(), signals: SIG_PEER_CLOSED, ..Default::default() });
         who.push(usize::MAX - 1);
+        items.push(WaitItem { handle: prism_ctl.0.raw(), signals: SIG_READABLE, ..Default::default() });
+        who.push(usize::MAX - 2);
+        for (k, c) in extra_sh.iter().enumerate() {
+            items.push(WaitItem { handle: c.0.raw(), signals: SIG_READABLE | SIG_PEER_CLOSED, ..Default::default() });
+            who.push(usize::MAX - 16 - k);
+        }
+        for (k, (p, _)) in apps.iter().enumerate() {
+            items.push(WaitItem { handle: p.0.raw(), signals: SIG_TERMINATED, ..Default::default() });
+            who.push(usize::MAX - 1024 - k);
+        }
         let Ok(k) = lumen_rt::wait_many(&mut items, FOREVER) else { continue };
         match who[k] {
             usize::MAX => {
@@ -366,6 +381,41 @@ fn main(mut s: Startup) -> i64 {
                 println!("init: file server exited");
                 lumen_rt::sleep_ms(1000);
             }
+            x if x == usize::MAX - 2 => {
+                while let Ok(m) = prism_ctl.try_recv() {
+                    let mut r = R::new(&m.data);
+                    if r.u8() != Some(ctl::LAUNCH) {
+                        continue;
+                    }
+                    let (prog, arg) = (r.string().unwrap_or_default(), r.string().unwrap_or_default());
+                    match launch(&init, &prism_ctl, &fsd_ctl, &prog, &arg) {
+                        Ok((p, keep, sh)) => {
+                            let pid = p.info().map_or(0, |i| i.pid);
+                            println!("init: launched {} (pid {})", prog, pid);
+                            apps.push((p, keep));
+                            extra_sh.extend(sh);
+                        }
+                        Err(e) => println!("init: launch {}: {}", prog, e),
+                    }
+                }
+            }
+            x if x >= usize::MAX - 1024 - apps.len() && x <= usize::MAX - 1024 => {
+                let (p, _) = apps.remove(usize::MAX - 1024 - x);
+                let code = p.info().map_or(0, |i| i.exit_code);
+                println!("init: app {} exited (code {})", p.info().map_or(0, |i| i.pid), code);
+            }
+            x if x >= usize::MAX - 16 - extra_sh.len() && x <= usize::MAX - 16 => {
+                let k = usize::MAX - 16 - x;
+                match extra_sh[k].try_recv() {
+                    Ok(m) => {
+                        let reply = handle_ctl(&init, &m.data, &mut disks);
+                        let _ = extra_sh[k].send(&reply, Vec::new());
+                    }
+                    Err(_) => {
+                        extra_sh.remove(k);
+                    }
+                }
+            }
             i => {
                 let d = &mut disks[i];
                 let code = d.proc_.as_ref().and_then(|p| p.info().ok()).map_or(0, |inf| inf.exit_code);
@@ -384,6 +434,39 @@ fn main(mut s: Startup) -> i64 {
             }
         }
     }
+}
+
+/// Programs Prism may ask for (anything else is refused).
+const APPS: [&str; 5] = ["calc", "text", "files", "settings", "taskmgr"];
+
+type Launched = (Process, Vec<Channel>, Option<Channel>);
+
+/// Start an app with exactly: a display channel (registered with Prism), a file-server channel,
+/// and an args channel holding one message. The terminal gets a fresh shell instead of args.
+fn launch(init: &Init, prism_ctl: &Channel, fsd_ctl: &Channel, prog: &str, arg: &str) -> Result<Launched, String> {
+    let err = |e: lumen_rt::Error| format!("{e}");
+    let (disp_client, disp_server) = Channel::create().map_err(err)?;
+    prism_ctl.send(&[PRISM_NEW_CLIENT], alloc::vec![disp_server.0]).map_err(err)?;
+    if prog == "terminal" {
+        let (con_term, con_sh) = Channel::create().map_err(err)?;
+        let (fs_client, fs_server) = Channel::create().map_err(err)?;
+        fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![fs_server.0]).map_err(err)?;
+        let (ctl_init, ctl_sh) = Channel::create().map_err(err)?;
+        let sh = init.spawn("sh", "bin/sh", alloc::vec![con_sh.0, fs_client.0, ctl_sh.0], 0)?;
+        let term = init.spawn("term", "bin/term", alloc::vec![disp_client.0, con_term.0], 1)?;
+        // The shell exits when its console (the terminal) closes; its handle is not needed.
+        core::mem::forget(sh);
+        return Ok((term, Vec::new(), Some(ctl_init)));
+    }
+    if !APPS.contains(&prog) {
+        return Err(String::from("not an app"));
+    }
+    let (fs_client, fs_server) = Channel::create().map_err(err)?;
+    fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![fs_server.0]).map_err(err)?;
+    let (args_init, args_app) = Channel::create().map_err(err)?;
+    args_init.send(&W::default().str(arg).done(), Vec::new()).map_err(err)?;
+    let p = init.spawn(prog, &format!("bin/{prog}"), alloc::vec![disp_client.0, fs_client.0, args_app.0], 0)?;
+    Ok((p, alloc::vec![args_init], None))
 }
 
 fn handle_ctl(init: &Init, req: &[u8], disks: &mut [Disk]) -> Vec<u8> {

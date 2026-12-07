@@ -18,7 +18,7 @@ struct Geo {
     minimized: bool,
 }
 
-fn num(line: &str, key: &str) -> Option<i32> {
+pub(crate) fn num(line: &str, key: &str) -> Option<i32> {
     line.split_whitespace().find_map(|t| t.strip_prefix(key)).and_then(|v| v.trim_matches(',').parse().ok())
 }
 
@@ -51,13 +51,13 @@ fn icon(log: &[String], title: &str) -> Option<(i32, i32)> {
         .map(|l| (num(l, "x=").unwrap_or(0) + 20, num(l, "y=").unwrap_or(0) + 20))
 }
 
-struct Mouse {
-    pos: (i32, i32),
+pub(crate) struct Mouse {
+    pub(crate) pos: (i32, i32),
 }
 
 impl Mouse {
     /// Move to (x, y) and click; returns where Prism saw the button go down.
-    fn click(&mut self, s: &mut Session, x: i32, y: i32) -> Result<(i32, i32)> {
+    pub(crate) fn click(&mut self, s: &mut Session, x: i32, y: i32) -> Result<(i32, i32)> {
         for _attempt in 0..3 {
             s.monitor(&format!("mouse_move {} {}", x - self.pos.0, y - self.pos.1))?;
             std::thread::sleep(Duration::from_millis(400));
@@ -79,7 +79,7 @@ impl Mouse {
         Err(format!("could not position the pointer at {x},{y} (at {:?})", self.pos))
     }
 
-    fn release(&mut self, s: &mut Session) -> Result {
+    pub(crate) fn release(&mut self, s: &mut Session) -> Result {
         s.monitor("mouse_button 0")?;
         std::thread::sleep(Duration::from_millis(300));
         Ok(())

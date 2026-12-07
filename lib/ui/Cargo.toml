@@ -1,0 +1,13 @@
+[package]
+name = "lumen-ui"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Minimal app toolkit: Prism surface, theme, widgets, file-server client (no_std + alloc)."
+
+[dependencies]
+lumen-rt = { path = "../rt" }
+lumen-proto = { path = "../proto" }
+lumen-glass = { path = "../glass" }
+lumen-font = { path = "../font" }
+lumen-prism = { path = "../prism" }

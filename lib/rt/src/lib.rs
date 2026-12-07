@@ -6,6 +6,7 @@
 //! * A growable heap backed by VMOs, `print!`/`println!` to the kernel log, and the
 //!   [`entry!`] macro that turns `fn main(Startup) -> i64` into the program entry point.
 #![no_std]
+#![cfg_attr(not(target_os = "none"), allow(dead_code))]
 
 extern crate alloc;
 
@@ -485,7 +486,7 @@ struct UserHeap {
 // SAFETY: single-threaded processes; the flag guards against re-entrancy all the same.
 unsafe impl Sync for UserHeap {}
 
-#[global_allocator]
+#[cfg_attr(target_os = "none", global_allocator)]
 static HEAP: UserHeap = UserHeap {
     lock: AtomicBool::new(false),
     heap: UnsafeCell::new(linked_list_allocator::Heap::empty()),

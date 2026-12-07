@@ -1,0 +1,12 @@
+[package]
+name = "lumen-font"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Inter UI font as build-time rasterized atlases (token type scale), with measure/draw for RGB and ARGB targets."
+
+[dependencies]
+lumen-glass = { path = "../glass" }
+
+[build-dependencies]
+fontdue = "0.9"

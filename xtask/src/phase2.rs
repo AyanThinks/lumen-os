@@ -157,6 +157,11 @@ impl Session {
                 'a'..='z' | '0'..='9' => ch.to_string(),
                 ' ' => "spc".into(),
                 '-' => "minus".into(),
+                '+' => "shift-equal".into(),
+                '=' => "equal".into(),
+                '.' => "dot".into(),
+                '/' => "slash".into(),
+                '*' => "shift-8".into(),
                 '\n' => "ret".into(),
                 _ => return Err(format!("cannot type {ch:?}")),
             };

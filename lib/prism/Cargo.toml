@@ -8,6 +8,8 @@ description = "Prism compositor core: scene, window manager, damage tracking, gl
 [dependencies]
 lumen-glass = { path = "../glass" }
 lumen-proto = { path = "../proto" }
+lumen-font = { path = "../font" }
+lumen-shortcuts = { path = "../shortcuts" }
 libm = "0.2"
 
 [dev-dependencies]

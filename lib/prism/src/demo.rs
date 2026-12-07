@@ -31,7 +31,14 @@ fn text(buf: &mut [u32], w: i32, h: i32, x: i32, y: i32, s: &str, col: Rgba, bol
 }
 
 pub fn render(k: Kind, w: i32, h: i32) -> Vec<u32> {
+    render_themed(k, w, h, true)
+}
+
+/// Demo content for the dark or light theme.
+pub fn render_themed(k: Kind, w: i32, h: i32, dark: bool) -> Vec<u32> {
     let (w, h) = (w.max(1), h.max(1));
+    let (pri, sec) =
+        if dark { (TEXT_DARK_PRIMARY, TEXT_DARK_SECONDARY) } else { (TEXT_LIGHT_PRIMARY, TEXT_LIGHT_SECONDARY) };
     let mut b = vec![0u32; (w * h) as usize];
     match k {
         Kind::About => {
@@ -41,8 +48,8 @@ pub fn render(k: Kind, w: i32, h: i32) -> Vec<u32> {
                 let r = Rect::new(20 + (i as i32 % 2) * (s + 5), 16 + (i as i32 / 2) * (s + 5), s, s);
                 lumen_glass::fill_shape_argb(&mut b, w, h, r, 7.0, ACCENTS[*acc].color);
             }
-            text(&mut b, w, h, 88, 18, "Lumen", TEXT_DARK_PRIMARY, true, true);
-            text(&mut b, w, h, 88, 44, "Phase 3 - Prism compositor", TEXT_DARK_SECONDARY, false, false);
+            text(&mut b, w, h, 88, 18, "Lumen", pri, true, true);
+            text(&mut b, w, h, 88, 44, "Phase 3 - Prism compositor", sec, false, false);
             let lines = [
                 "Kernel     capability microkernel (Rust)",
                 "Desktop    Prism, CPU Liquid Glass renderer",
@@ -53,11 +60,11 @@ pub fn render(k: Kind, w: i32, h: i32) -> Vec<u32> {
                 "Alt+Tab focus     drag title bars to move",
             ];
             for (i, l) in lines.iter().enumerate() {
-                text(&mut b, w, h, 20, 84 + i as i32 * 21, l, TEXT_DARK_SECONDARY, false, false);
+                text(&mut b, w, h, 20, 84 + i as i32 * 21, l, sec, false, false);
             }
         }
         Kind::Notes => {
-            text(&mut b, w, h, 14, 10, "Ideas for the shell", TEXT_DARK_PRIMARY, true, false);
+            text(&mut b, w, h, 14, 10, "Ideas for the shell", pri, true, false);
             let lines = [
                 "- Start menu: two-pane Controls Gallery",
                 "- Control Center tile grid + edit mode",
@@ -66,7 +73,7 @@ pub fn render(k: Kind, w: i32, h: i32) -> Vec<u32> {
                 "- Notification center",
             ];
             for (i, l) in lines.iter().enumerate() {
-                text(&mut b, w, h, 14, 38 + i as i32 * 21, l, TEXT_DARK_SECONDARY, false, false);
+                text(&mut b, w, h, 14, 38 + i as i32 * 21, l, sec, false, false);
             }
         }
         Kind::GlassLab => {

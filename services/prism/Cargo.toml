@@ -16,3 +16,4 @@ lumen-rt = { path = "../../lib/rt" }
 lumen-proto = { path = "../../lib/proto" }
 lumen-glass = { path = "../../lib/glass" }
 lumen-prism = { path = "../../lib/prism" }
+lumen-ui = { path = "../../lib/ui" }

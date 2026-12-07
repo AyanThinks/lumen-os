@@ -269,6 +269,16 @@ pub mod display {
     pub const RESIZE: u8 = 22; // u32 surface, u32 w, u32 h + handle: new buffer VMO
     pub const CLOSE: u8 = 23; // u32 surface
     pub const FOCUS: u8 = 24; // u32 surface, u8 focused
+    // Phase 4 shell services (client → server)
+    pub const NOTIFY: u8 = 5; // str title, str body
+    pub const CLIP_SET: u8 = 6; // str text
+    pub const CLIP_GET: u8 = 7; // → CLIP
+    pub const SETTING: u8 = 8; // str key, str value (Settings app; Prism validates)
+    pub const LAUNCH: u8 = 9; // str program, str arg (Prism decides, init spawns)
+    // (server → client)
+    pub const THEME: u8 = 25; // str settings text (key=value lines)
+    pub const PASTE: u8 = 26; // u32 surface, str text (clipboard history)
+    pub const CLIP: u8 = 27; // str text (reply to CLIP_GET; empty if none)
 }
 
 /// Control requests to init (from the shell and fsd).
@@ -278,6 +288,7 @@ pub mod init {
     pub const POWEROFF: u8 = 3;
     pub const RECONNECT_DISK: u8 = 4; // u32 disk index → OK + handle (new driver channel)
     pub const SELFTEST: u8 = 5; // → OK string
+    pub const LAUNCH: u8 = 6; // prism → init: str program, str arg (no reply)
     pub const OK: u8 = 0;
     pub const ERR: u8 = 1;
 }

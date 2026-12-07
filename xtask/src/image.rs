@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::{Result, out_dir, root, sh};
 
 /// User programs packed into the initfs as /bin/<name>.
-pub const PROGRAMS: [(&str, &str); 8] = [
+pub const PROGRAMS: [(&str, &str); 13] = [
     ("prism", "lumen-prism-service"),
     ("init", "lumen-init"),
     ("fsd", "lumen-fsd"),
@@ -20,6 +20,11 @@ pub const PROGRAMS: [(&str, &str); 8] = [
     ("virtio-blk", "lumen-virtio-blk"),
     ("ps2", "lumen-ps2"),
     ("selftest", "lumen-user-selftest"),
+    ("calc", "lumen-app-calc"),
+    ("text", "lumen-app-text"),
+    ("files", "lumen-app-files"),
+    ("settings", "lumen-app-settings"),
+    ("taskmgr", "lumen-app-taskmgr"),
 ];
 
 fn cargo(dir: &str) -> Command {

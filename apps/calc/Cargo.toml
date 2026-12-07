@@ -1,0 +1,16 @@
+[package]
+name = "lumen-app-calc"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+
+[[bin]]
+name = "calc"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-proto = { path = "../../lib/proto" }
+lumen-ui = { path = "../../lib/ui" }

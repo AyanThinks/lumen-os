@@ -12,7 +12,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use lumen_glass::tokens::{ACCENTS, TEXT_DARK_PRIMARY, TEXT_DARK_SECONDARY};
+use lumen_glass::tokens::{ACCENTS, TEXT_DARK_PRIMARY, TEXT_DARK_SECONDARY, TEXT_LIGHT_PRIMARY, TEXT_LIGHT_SECONDARY};
 use lumen_glass::{FontWeight, RasterHeight, Rect};
 use lumen_proto::input::{MOD_CTRL, key};
 use lumen_proto::{R, W, console, display as dp};
@@ -43,6 +43,7 @@ struct Term {
     history: Vec<String>,
     hist_pos: usize,
     ready: bool,
+    dark: bool,
 }
 
 fn wrap(s: &str, cols: usize) -> Vec<String> {
@@ -84,25 +85,20 @@ impl Term {
         let buf: &mut [u32] = unsafe { core::slice::from_raw_parts_mut(self.map.ptr as *mut u32, (w * h) as usize) };
         buf.fill(0);
         let accent = ACCENTS[0].color;
+        let (primary, secondary) = if self.dark {
+            (TEXT_DARK_PRIMARY, TEXT_DARK_SECONDARY)
+        } else {
+            (TEXT_LIGHT_PRIMARY, TEXT_LIGHT_SECONDARY)
+        };
         let rows = self.visible();
         let mut cursor_row = None;
         for (i, (line, is_input)) in rows.iter().enumerate() {
             let y = PAD + i as i32 * LINE_H;
             if *is_input && !self.prompt.is_empty() && line.starts_with(self.prompt.as_str()) {
                 let x = lumen_glass::text_argb(buf, w, h, PAD, y, &self.prompt, accent, FontWeight::Bold, FONT);
-                lumen_glass::text_argb(
-                    buf,
-                    w,
-                    h,
-                    x,
-                    y,
-                    &line[self.prompt.len()..],
-                    TEXT_DARK_PRIMARY,
-                    FontWeight::Regular,
-                    FONT,
-                );
+                lumen_glass::text_argb(buf, w, h, x, y, &line[self.prompt.len()..], primary, FontWeight::Regular, FONT);
             } else {
-                let col = if *is_input { TEXT_DARK_PRIMARY } else { TEXT_DARK_SECONDARY };
+                let col = if *is_input { primary } else { secondary };
                 lumen_glass::text_argb(buf, w, h, PAD, y, line, col, FontWeight::Regular, FONT);
             }
             if *is_input {
@@ -187,9 +183,11 @@ impl Term {
 fn main(mut s: Startup) -> i64 {
     let display = Channel(s.take(0));
     let sh = Channel(s.take(1));
-    let serial = IoPorts(s.take(2));
-    let (w0, h0) = (704, 434);
-    if display.send(&W::new(dp::CREATE).str("Terminal - lsh").u32(w0).u32(h0).done(), Vec::new()).is_err() {
+    // arg 0: the boot terminal (also reads typed lines from the serial port); 1: launched from the shell.
+    let serial = if s.arg == 0 { Some(IoPorts(s.take(2))) } else { None };
+    let (w0, h0) = if s.arg == 0 { (704, 434) } else { (640, 400) };
+    let title = if s.arg == 0 { "Terminal - lsh" } else { "Terminal" };
+    if display.send(&W::new(dp::CREATE).str(title).u32(w0).u32(h0).done(), Vec::new()).is_err() {
         println!("term: no display server");
         return 1;
     }
@@ -222,6 +220,7 @@ fn main(mut s: Startup) -> i64 {
         history: Vec::new(),
         hist_pos: 0,
         ready: false,
+        dark: true,
     };
     println!("term: surface {} ({}x{}, {} cols x {} rows)", surface, w, h, t.cols, t.rows);
     t.redraw();
@@ -233,7 +232,9 @@ fn main(mut s: Startup) -> i64 {
         ];
         let _ = lumen_rt::wait_many(&mut items, deadline_after(15));
         let mut dirty = false;
-        while serial.inb(0x3FD) & 1 != 0 {
+        while let Some(serial) = &serial
+            && serial.inb(0x3FD) & 1 != 0
+        {
             let b = serial.inb(0x3F8);
             dirty |= match b {
                 b'\r' | b'\n' => t.key('\n', 0, 0, &sh),
@@ -261,6 +262,11 @@ fn main(mut s: Startup) -> i64 {
                                 println!("term: resized to {}x{} ({} cols x {} rows)", w, h, t.cols, t.rows);
                                 dirty = true;
                             }
+                        }
+                        Some(dp::THEME) => {
+                            let text = r.string().unwrap_or_default();
+                            t.dark = !text.lines().any(|l| l == "dark=0");
+                            dirty = true;
                         }
                         Some(dp::CLOSE) => {
                             println!("term: window closed");

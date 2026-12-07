@@ -22,6 +22,7 @@ use crate::object::{Handle, KObj, irq};
 use crate::{kprintln, sched};
 
 pub static COUNT: AtomicU64 = AtomicU64::new(0);
+pub static BOOT_UNIX: AtomicU64 = AtomicU64::new(0);
 const USER_LIMIT: u64 = 0x0000_8000_0000_0000;
 
 // ── user memory access ──────────────────────────────────────────────────────
@@ -529,6 +530,7 @@ fn sys_info(cr3: u64, out: u64) -> Result<u64, u64> {
         context_switches: sched::switches(),
         syscalls: COUNT.load(Ordering::Relaxed),
         irqs: irq::TOTAL.load(Ordering::Relaxed),
+        boot_unix: BOOT_UNIX.load(Ordering::Relaxed),
     };
     let v = concat!("Lumen ", env!("CARGO_PKG_VERSION")).as_bytes();
     info.version[..v.len().min(16)].copy_from_slice(&v[..v.len().min(16)]);

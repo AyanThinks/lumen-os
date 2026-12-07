@@ -3,7 +3,7 @@
 //! ```text
 //! cargo xtask build            build user programs, initfs, kernel, loader; stage ESP + system disk
 //! cargo xtask run [--headless] [--fresh]   boot in QEMU (OVMF); --fresh recreates the system disk
-//! cargo xtask test [phase1|phase2|phase3]         automated QEMU tests (default: all)
+//! cargo xtask test [phase1|phase2|phase3|phase4]  automated QEMU tests (default: all)
 //! cargo xtask clean            remove build outputs
 //! ```
 //! Environment: `LUMEN_OVMF_CODE`, `LUMEN_OVMF_VARS`, `LUMEN_QEMU`, `LUMEN_TEST_TIMEOUT` (s).
@@ -12,6 +12,7 @@ mod boottest;
 mod image;
 mod phase2;
 mod phase3;
+mod phase4;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -65,6 +66,11 @@ fn main() -> ExitCode {
             }
             if matches!(which, "all" | "phase3")
                 && let Err(e) = phase3::run(&a)
+            {
+                failed.push(e);
+            }
+            if matches!(which, "all" | "phase4")
+                && let Err(e) = phase4::run(&a)
             {
                 failed.push(e);
             }
