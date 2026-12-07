@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  phase0-specs:
+    name: Tokens & shortcut presets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate design tokens (structure, springs, glass legibility, accent contrast)
+        run: python3 tools/validate_tokens.py design/tokens/tokens.json
+      - name: Validate shortcut presets (conflicts, locked keys, required Windows checklist)
+        run: python3 tools/check_shortcuts.py config/shortcuts/windows.toml config/shortcuts/macos.toml
+      - name: Validator regression tests
+        run: python3 -m unittest -v tools/test_tools.py
+      - name: All docs referenced from README exist
+        run: |
+          grep -o 'docs/[0-9][0-9]-[a-z-]*\.md' README.md | sort -u | while read f; do
+            test -f "$f" || { echo "missing $f"; exit 1; }
+          done

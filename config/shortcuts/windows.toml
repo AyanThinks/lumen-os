@@ -1,0 +1,589 @@
+# Lumen default shortcut preset: Windows-compatible.
+#
+# Chord syntax: Modifiers in any order + one key, joined by "+".
+#   Modifiers: Super (Win/Cmd key), Ctrl, Alt, Shift.
+#   "Super" alone means *tap* (press and release with no other key).
+#   "{1-9}" expands to 9 bindings; "{n}" in the action is replaced by the digit.
+# Scopes:
+#   system: grabbed by the compositor's shortcut engine before any app sees it.
+#   app:    default bindings provided by the SDK toolkit; apps may override per-app.
+# locked = true: cannot be remapped or overridden (secure attention, safety).
+# enabled = false: shipped but off (opt-in extras); checker reports latent conflicts.
+
+[meta]
+id = "windows"
+name = "Windows (default)"
+
+# ───────────────────────────── Shell & system ─────────────────────────────
+[[binding]]
+action = "shell.start.toggle"
+keys = ["Super", "Ctrl+Esc"]
+scope = "system"
+
+[[binding]]
+action = "shell.desktop.toggle_show"
+keys = ["Super+D"]
+scope = "system"
+
+[[binding]]
+action = "shell.desktop.peek"
+keys = ["Super+Comma"]
+scope = "system"
+
+[[binding]]
+action = "app.files.open"
+keys = ["Super+E"]
+scope = "system"
+
+[[binding]]
+action = "shell.run_dialog"
+keys = ["Super+R"]
+scope = "system"
+
+[[binding]]
+action = "session.lock"
+keys = ["Super+L"]
+scope = "system"
+
+[[binding]]
+action = "app.settings.open"
+keys = ["Super+I"]
+scope = "system"
+
+[[binding]]
+action = "shell.power_menu"
+keys = ["Super+X"]
+scope = "system"
+
+[[binding]]
+action = "shell.clipboard_history"
+keys = ["Super+V"]
+scope = "system"
+
+[[binding]]
+action = "shell.search"
+keys = ["Super+S"]
+scope = "system"
+
+[[binding]]
+action = "shell.control_center.toggle"
+keys = ["Super+A"]
+scope = "system"
+
+[[binding]]
+action = "shell.notifications.toggle"
+keys = ["Super+N"]
+scope = "system"
+
+[[binding]]
+action = "wm.minimize_all"
+keys = ["Super+M"]
+scope = "system"
+
+[[binding]]
+action = "wm.restore_minimized"
+keys = ["Super+Shift+M"]
+scope = "system"
+
+[[binding]]
+action = "display.project_mode"
+keys = ["Super+P"]
+scope = "system"
+
+[[binding]]
+action = "shell.task_view"
+keys = ["Super+Tab"]
+scope = "system"
+
+[[binding]]
+action = "shell.emoji_panel"
+keys = ["Super+Period", "Super+Semicolon"]
+scope = "system"
+
+[[binding]]
+action = "wm.minimize_others"
+keys = ["Super+Home"]
+scope = "system"
+
+[[binding]]
+action = "shell.taskbar.focus"
+keys = ["Super+T"]
+scope = "system"
+
+[[binding]]
+action = "shell.tray.focus"
+keys = ["Super+B"]
+scope = "system"
+
+[[binding]]
+action = "wm.snap_layouts"
+keys = ["Super+Z"]
+scope = "system"
+
+[[binding]]
+action = "display.cast"
+keys = ["Super+K"]
+scope = "system"
+
+[[binding]]
+action = "input.dictation"
+keys = ["Super+H"]
+scope = "system"
+
+[[binding]]
+action = "input.layout.next"
+keys = ["Super+Space"]
+scope = "system"
+
+[[binding]]
+action = "input.layout.prev"
+keys = ["Super+Shift+Space"]
+scope = "system"
+
+[[binding]]
+action = "shell.performance_overlay"
+keys = ["Super+G"]
+scope = "system"
+
+[[binding]]
+action = "app.task_manager.open"
+keys = ["Ctrl+Shift+Esc"]
+scope = "system"
+
+[[binding]]
+action = "session.secure_attention"
+keys = ["Ctrl+Alt+Delete"]
+scope = "system"
+locked = true
+
+# ───────────────────────────── Capture ─────────────────────────────
+[[binding]]
+action = "capture.region"
+keys = ["Super+Shift+S"]
+scope = "system"
+
+[[binding]]
+action = "capture.ui"
+keys = ["PrintScreen"]
+scope = "system"
+
+[[binding]]
+action = "capture.fullscreen_save"
+keys = ["Super+PrintScreen"]
+scope = "system"
+
+[[binding]]
+action = "capture.window"
+keys = ["Alt+PrintScreen"]
+scope = "system"
+
+[[binding]]
+action = "capture.record_toggle"
+keys = ["Super+Alt+R"]
+scope = "system"
+
+# ───────────────────────────── Window management ─────────────────────────────
+[[binding]]
+action = "wm.snap.left"
+keys = ["Super+Left"]
+scope = "system"
+
+[[binding]]
+action = "wm.snap.right"
+keys = ["Super+Right"]
+scope = "system"
+
+[[binding]]
+action = "wm.maximize_or_snap_up"
+keys = ["Super+Up"]
+scope = "system"
+
+[[binding]]
+action = "wm.restore_or_minimize"
+keys = ["Super+Down"]
+scope = "system"
+
+[[binding]]
+action = "wm.move_to_monitor.left"
+keys = ["Super+Shift+Left"]
+scope = "system"
+
+[[binding]]
+action = "wm.move_to_monitor.right"
+keys = ["Super+Shift+Right"]
+scope = "system"
+
+[[binding]]
+action = "wm.stretch_vertical"
+keys = ["Super+Shift+Up"]
+scope = "system"
+
+[[binding]]
+action = "wm.unstretch_vertical"
+keys = ["Super+Shift+Down"]
+scope = "system"
+
+[[binding]]
+action = "wm.switcher.next"
+keys = ["Alt+Tab"]
+scope = "system"
+
+[[binding]]
+action = "wm.switcher.prev"
+keys = ["Alt+Shift+Tab"]
+scope = "system"
+
+[[binding]]
+action = "wm.switcher.sticky"
+keys = ["Ctrl+Alt+Tab"]
+scope = "system"
+
+[[binding]]
+action = "wm.close"
+keys = ["Alt+F4"]
+scope = "system"
+
+[[binding]]
+action = "wm.window_menu"
+keys = ["Alt+Space"]
+scope = "system"
+
+[[binding]]
+action = "wm.toggle_fullscreen"
+keys = ["F11"]
+scope = "app"
+
+# ───────────────────────────── Virtual desktops ─────────────────────────────
+[[binding]]
+action = "desktop.new"
+keys = ["Super+Ctrl+D"]
+scope = "system"
+
+[[binding]]
+action = "desktop.prev"
+keys = ["Super+Ctrl+Left"]
+scope = "system"
+
+[[binding]]
+action = "desktop.next"
+keys = ["Super+Ctrl+Right"]
+scope = "system"
+
+[[binding]]
+action = "desktop.close"
+keys = ["Super+Ctrl+F4"]
+scope = "system"
+
+# ───────────────────────────── Taskbar apps ─────────────────────────────
+[[binding]]
+action = "taskbar.app.activate:{n}"
+keys = ["Super+{1-9}"]
+scope = "system"
+
+[[binding]]
+action = "taskbar.app.new_instance:{n}"
+keys = ["Super+Shift+{1-9}"]
+scope = "system"
+
+[[binding]]
+action = "taskbar.app.cycle_windows:{n}"
+keys = ["Super+Ctrl+{1-9}"]
+scope = "system"
+
+[[binding]]
+action = "taskbar.app.jump_list:{n}"
+keys = ["Super+Alt+{1-9}"]
+scope = "system"
+
+# ───────────────────────────── Accessibility ─────────────────────────────
+[[binding]]
+action = "a11y.settings"
+keys = ["Super+U"]
+scope = "system"
+
+[[binding]]
+action = "a11y.magnifier.zoom_in"
+keys = ["Super+Plus"]
+scope = "system"
+
+[[binding]]
+action = "a11y.magnifier.zoom_out"
+keys = ["Super+Minus"]
+scope = "system"
+
+[[binding]]
+action = "a11y.magnifier.exit"
+keys = ["Super+Esc"]
+scope = "system"
+
+[[binding]]
+action = "a11y.screen_reader.toggle"
+keys = ["Super+Ctrl+Enter"]
+scope = "system"
+
+[[binding]]
+action = "a11y.onscreen_keyboard"
+keys = ["Super+Ctrl+O"]
+scope = "system"
+
+[[binding]]
+action = "a11y.color_filters.toggle"
+keys = ["Super+Ctrl+C"]
+scope = "system"
+
+[[binding]]
+action = "a11y.high_contrast.toggle"
+keys = ["Alt+Shift+PrintScreen"]
+scope = "system"
+
+# ───────────────────────────── App / editing (toolkit defaults) ─────────────────────────────
+[[binding]]
+action = "edit.copy"
+keys = ["Ctrl+C", "Ctrl+Insert"]
+scope = "app"
+
+[[binding]]
+action = "edit.cut"
+keys = ["Ctrl+X", "Shift+Delete"]
+scope = "app"
+note = "In Files, Shift+Delete is overridden by files.delete_permanent (app-scope per-app override)."
+
+[[binding]]
+action = "edit.paste"
+keys = ["Ctrl+V", "Shift+Insert"]
+scope = "app"
+
+[[binding]]
+action = "edit.paste_plain"
+keys = ["Ctrl+Shift+V"]
+scope = "app"
+
+[[binding]]
+action = "edit.undo"
+keys = ["Ctrl+Z"]
+scope = "app"
+
+[[binding]]
+action = "edit.redo"
+keys = ["Ctrl+Y", "Ctrl+Shift+Z"]
+scope = "app"
+
+[[binding]]
+action = "edit.select_all"
+keys = ["Ctrl+A"]
+scope = "app"
+
+[[binding]]
+action = "file.save"
+keys = ["Ctrl+S"]
+scope = "app"
+
+[[binding]]
+action = "file.save_as"
+keys = ["Ctrl+Shift+S"]
+scope = "app"
+
+[[binding]]
+action = "file.open"
+keys = ["Ctrl+O"]
+scope = "app"
+
+[[binding]]
+action = "edit.find"
+keys = ["Ctrl+F"]
+scope = "app"
+
+[[binding]]
+action = "edit.find_next"
+keys = ["F3"]
+scope = "app"
+
+[[binding]]
+action = "edit.replace"
+keys = ["Ctrl+H"]
+scope = "app"
+
+[[binding]]
+action = "file.print"
+keys = ["Ctrl+P"]
+scope = "app"
+
+[[binding]]
+action = "file.new"
+keys = ["Ctrl+N"]
+scope = "app"
+
+[[binding]]
+action = "window.close_tab_or_window"
+keys = ["Ctrl+W", "Ctrl+F4"]
+scope = "app"
+
+[[binding]]
+action = "tab.new"
+keys = ["Ctrl+T"]
+scope = "app"
+
+[[binding]]
+action = "tab.reopen_closed"
+keys = ["Ctrl+Shift+T"]
+scope = "app"
+
+[[binding]]
+action = "tab.next"
+keys = ["Ctrl+Tab"]
+scope = "app"
+
+[[binding]]
+action = "tab.prev"
+keys = ["Ctrl+Shift+Tab"]
+scope = "app"
+
+[[binding]]
+action = "item.rename"
+keys = ["F2"]
+scope = "app"
+
+[[binding]]
+action = "view.refresh"
+keys = ["F5", "Ctrl+R"]
+scope = "app"
+
+[[binding]]
+action = "item.delete"
+keys = ["Delete"]
+scope = "app"
+
+[[binding]]
+action = "files.new_folder"
+keys = ["Ctrl+Shift+N"]
+scope = "app"
+
+[[binding]]
+action = "item.properties"
+keys = ["Alt+Enter"]
+scope = "app"
+
+[[binding]]
+action = "nav.back"
+keys = ["Alt+Left", "Backspace"]
+scope = "app"
+
+[[binding]]
+action = "nav.forward"
+keys = ["Alt+Right"]
+scope = "app"
+
+[[binding]]
+action = "nav.up"
+keys = ["Alt+Up"]
+scope = "app"
+
+[[binding]]
+action = "nav.address_bar"
+keys = ["Ctrl+L", "Alt+D"]
+scope = "app"
+
+[[binding]]
+action = "view.zoom_in"
+keys = ["Ctrl+Plus"]
+scope = "app"
+
+[[binding]]
+action = "view.zoom_out"
+keys = ["Ctrl+Minus"]
+scope = "app"
+
+[[binding]]
+action = "view.zoom_reset"
+keys = ["Ctrl+0"]
+scope = "app"
+
+[[binding]]
+action = "help"
+keys = ["F1"]
+scope = "app"
+
+[[binding]]
+action = "focus.cycle_panes"
+keys = ["F6"]
+scope = "app"
+
+[[binding]]
+action = "menu.bar"
+keys = ["F10"]
+scope = "app"
+
+[[binding]]
+action = "menu.context"
+keys = ["Shift+F10", "Menu"]
+scope = "app"
+
+[[binding]]
+action = "edit.delete_word_back"
+keys = ["Ctrl+Backspace"]
+scope = "app"
+
+[[binding]]
+action = "edit.word_prev"
+keys = ["Ctrl+Left"]
+scope = "app"
+
+[[binding]]
+action = "edit.word_next"
+keys = ["Ctrl+Right"]
+scope = "app"
+
+[[binding]]
+action = "edit.paragraph_prev"
+keys = ["Ctrl+Up"]
+scope = "app"
+
+[[binding]]
+action = "edit.paragraph_next"
+keys = ["Ctrl+Down"]
+scope = "app"
+
+# ───────────────────────────── Optional macOS-style extras (off by default) ─────────────────────────────
+[[binding]]
+action = "shell.spotlight_search"
+keys = ["Alt+Space"]
+scope = "system"
+enabled = false
+note = "Enabling this conflicts with wm.window_menu; the remap UI asks which one wins."
+
+[[binding]]
+action = "shell.overview"
+keys = ["Ctrl+Up"]
+scope = "system"
+enabled = false
+note = "Would shadow the app-scope paragraph navigation in editors; the remap UI warns."
+
+[[gesture]]
+action = "shell.overview"
+gesture = "swipe.up.3"
+enabled = false
+
+[[gesture]]
+action = "shell.desktop.toggle_show"
+gesture = "swipe.down.3"
+enabled = false
+
+[[gesture]]
+action = "desktop.next"
+gesture = "swipe.left.3"
+enabled = false
+
+[[gesture]]
+action = "desktop.prev"
+gesture = "swipe.right.3"
+enabled = false
+
+[[gesture]]
+action = "shell.notifications.toggle"
+gesture = "swipe.left_edge.2"
+enabled = false
+
+[[gesture]]
+action = "wm.switcher.next"
+gesture = "swipe.left.4"
+enabled = false

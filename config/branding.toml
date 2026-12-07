@@ -1,0 +1,3 @@
+# Single source for product naming. Rename the OS here.
+OS_NAME = "Lumen"
+OS_ID = "lumen"

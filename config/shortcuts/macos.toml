@@ -1,0 +1,420 @@
+# macOS-style preset. Super = the Cmd position (the Win key on PC keyboards).
+# Extends the Windows preset: a [[binding]] with an existing action REPLACES that
+# action's keys; new actions are added. Locked actions cannot be overridden.
+# keys = [] unbinds an action (it stays available in the remap UI).
+
+[meta]
+id = "macos"
+name = "macOS-style"
+extends = "windows"
+
+# ── Shell / system ──
+[[binding]]
+action = "shell.search"
+keys = ["Super+Space"]
+
+[[binding]]
+action = "input.layout.next"
+keys = ["Ctrl+Space"]
+
+[[binding]]
+action = "input.layout.prev"
+keys = ["Ctrl+Alt+Space"]
+
+[[binding]]
+action = "shell.emoji_panel"
+keys = ["Ctrl+Super+Space"]
+
+[[binding]]
+action = "shell.overview"
+keys = ["Ctrl+Up"]
+enabled = true
+
+[[binding]]
+action = "shell.task_view"
+keys = ["Ctrl+Down"]
+
+[[binding]]
+action = "shell.desktop.toggle_show"
+keys = ["F11"]
+
+[[binding]]
+action = "shell.desktop.peek"
+keys = []
+
+[[binding]]
+action = "app.files.open"
+keys = ["Super+Alt+Space"]
+
+[[binding]]
+action = "shell.run_dialog"
+keys = ["Ctrl+Super+R"]
+
+[[binding]]
+action = "session.lock"
+keys = ["Ctrl+Super+Q"]
+
+[[binding]]
+action = "app.settings.open"
+keys = ["Ctrl+Super+I"]
+
+[[binding]]
+action = "shell.power_menu"
+keys = ["Ctrl+Super+X"]
+
+[[binding]]
+action = "shell.clipboard_history"
+keys = ["Super+Shift+V"]
+
+[[binding]]
+action = "shell.control_center.toggle"
+keys = ["Ctrl+Super+A"]
+
+[[binding]]
+action = "shell.notifications.toggle"
+keys = ["Ctrl+Super+N"]
+
+[[binding]]
+action = "wm.minimize"
+keys = ["Super+M"]
+scope = "system"
+
+[[binding]]
+action = "wm.minimize_all"
+keys = ["Super+Alt+M"]
+
+[[binding]]
+action = "wm.restore_minimized"
+keys = ["Super+Alt+Shift+M"]
+
+[[binding]]
+action = "wm.minimize_others"
+keys = ["Super+Alt+H"]
+
+[[binding]]
+action = "wm.hide_app"
+keys = ["Super+H"]
+scope = "system"
+
+[[binding]]
+action = "display.project_mode"
+keys = ["Ctrl+Super+P"]
+
+[[binding]]
+action = "shell.taskbar.focus"
+keys = ["Ctrl+F3"]
+
+[[binding]]
+action = "shell.tray.focus"
+keys = ["Ctrl+F8"]
+
+[[binding]]
+action = "wm.snap_layouts"
+keys = ["Ctrl+Super+Z"]
+
+[[binding]]
+action = "display.cast"
+keys = ["Ctrl+Super+K"]
+
+[[binding]]
+action = "input.dictation"
+keys = ["Ctrl+Super+H"]
+
+[[binding]]
+action = "shell.performance_overlay"
+keys = ["Ctrl+Super+G"]
+
+[[binding]]
+action = "app.task_manager.open"
+keys = ["Super+Alt+Esc"]
+
+# ── Capture ──
+[[binding]]
+action = "capture.fullscreen_save"
+keys = ["Super+Shift+3"]
+
+[[binding]]
+action = "capture.region"
+keys = ["Super+Shift+4"]
+
+[[binding]]
+action = "capture.ui"
+keys = ["Super+Shift+5", "PrintScreen"]
+
+[[binding]]
+action = "capture.window"
+keys = ["Super+Shift+6"]
+
+[[binding]]
+action = "capture.record_toggle"
+keys = ["Super+Shift+R"]
+
+# ── Window management ──
+[[binding]]
+action = "wm.snap.left"
+keys = ["Ctrl+Alt+Left"]
+
+[[binding]]
+action = "wm.snap.right"
+keys = ["Ctrl+Alt+Right"]
+
+[[binding]]
+action = "wm.maximize_or_snap_up"
+keys = ["Ctrl+Alt+Up"]
+
+[[binding]]
+action = "wm.restore_or_minimize"
+keys = ["Ctrl+Alt+Down"]
+
+[[binding]]
+action = "wm.move_to_monitor.left"
+keys = ["Ctrl+Alt+Shift+Left"]
+
+[[binding]]
+action = "wm.move_to_monitor.right"
+keys = ["Ctrl+Alt+Shift+Right"]
+
+[[binding]]
+action = "wm.stretch_vertical"
+keys = ["Ctrl+Alt+Shift+Up"]
+
+[[binding]]
+action = "wm.unstretch_vertical"
+keys = ["Ctrl+Alt+Shift+Down"]
+
+[[binding]]
+action = "wm.switcher.next"
+keys = ["Super+Tab"]
+
+[[binding]]
+action = "wm.switcher.prev"
+keys = ["Super+Shift+Tab"]
+
+[[binding]]
+action = "wm.close"
+keys = ["Super+Q", "Alt+F4"]
+
+[[binding]]
+action = "wm.toggle_fullscreen"
+keys = ["Ctrl+Super+F"]
+
+# ── Desktops ──
+[[binding]]
+action = "desktop.new"
+keys = ["Ctrl+Super+D"]
+
+[[binding]]
+action = "desktop.prev"
+keys = ["Ctrl+Left"]
+
+[[binding]]
+action = "desktop.next"
+keys = ["Ctrl+Right"]
+
+[[binding]]
+action = "desktop.close"
+keys = ["Ctrl+Super+W"]
+
+# ── Taskbar ──
+[[binding]]
+action = "taskbar.app.activate:{n}"
+keys = ["Ctrl+Super+{1-9}"]
+
+[[binding]]
+action = "taskbar.app.new_instance:{n}"
+keys = ["Ctrl+Super+Shift+{1-9}"]
+
+[[binding]]
+action = "taskbar.app.cycle_windows:{n}"
+keys = ["Ctrl+Super+Alt+{1-9}"]
+
+[[binding]]
+action = "taskbar.app.jump_list:{n}"
+keys = ["Ctrl+Super+Alt+Shift+{1-9}"]
+
+# ── Accessibility ──
+[[binding]]
+action = "a11y.settings"
+keys = ["Super+Alt+F5"]
+
+[[binding]]
+action = "a11y.magnifier.zoom_in"
+keys = ["Super+Alt+Plus"]
+
+[[binding]]
+action = "a11y.magnifier.zoom_out"
+keys = ["Super+Alt+Minus"]
+
+[[binding]]
+action = "a11y.magnifier.exit"
+keys = ["Super+Alt+8"]
+
+[[binding]]
+action = "a11y.screen_reader.toggle"
+keys = ["Super+F5"]
+
+# ── App / editing ──
+[[binding]]
+action = "edit.copy"
+keys = ["Super+C"]
+
+[[binding]]
+action = "edit.cut"
+keys = ["Super+X"]
+
+[[binding]]
+action = "edit.paste"
+keys = ["Super+V"]
+
+[[binding]]
+action = "edit.paste_plain"
+keys = ["Super+Alt+Shift+V"]
+
+[[binding]]
+action = "edit.undo"
+keys = ["Super+Z"]
+
+[[binding]]
+action = "edit.redo"
+keys = ["Super+Shift+Z"]
+
+[[binding]]
+action = "edit.select_all"
+keys = ["Super+A"]
+
+[[binding]]
+action = "file.save"
+keys = ["Super+S"]
+
+[[binding]]
+action = "file.save_as"
+keys = ["Super+Shift+S"]
+
+[[binding]]
+action = "file.open"
+keys = ["Super+O"]
+
+[[binding]]
+action = "edit.find"
+keys = ["Super+F"]
+
+[[binding]]
+action = "edit.find_next"
+keys = ["Super+G"]
+
+[[binding]]
+action = "edit.replace"
+keys = ["Super+Alt+F"]
+
+[[binding]]
+action = "file.print"
+keys = ["Super+P"]
+
+[[binding]]
+action = "file.new"
+keys = ["Super+N"]
+
+[[binding]]
+action = "window.close_tab_or_window"
+keys = ["Super+W"]
+
+[[binding]]
+action = "tab.new"
+keys = ["Super+T"]
+
+[[binding]]
+action = "tab.reopen_closed"
+keys = ["Super+Shift+T"]
+
+[[binding]]
+action = "view.refresh"
+keys = ["Super+R"]
+
+[[binding]]
+action = "item.delete"
+keys = ["Super+Backspace", "Delete"]
+
+[[binding]]
+action = "files.new_folder"
+keys = ["Super+Shift+N"]
+
+[[binding]]
+action = "item.properties"
+keys = ["Super+I"]
+
+[[binding]]
+action = "nav.back"
+keys = ["Super+BracketLeft", "Super+Left"]
+
+[[binding]]
+action = "nav.forward"
+keys = ["Super+BracketRight", "Super+Right"]
+
+[[binding]]
+action = "nav.up"
+keys = ["Super+Up"]
+
+[[binding]]
+action = "nav.address_bar"
+keys = ["Super+L"]
+
+[[binding]]
+action = "view.zoom_in"
+keys = ["Super+Plus"]
+
+[[binding]]
+action = "view.zoom_out"
+keys = ["Super+Minus"]
+
+[[binding]]
+action = "view.zoom_reset"
+keys = ["Super+0"]
+
+[[binding]]
+action = "help"
+keys = ["Super+Shift+Slash"]
+
+[[binding]]
+action = "menu.bar"
+keys = ["Ctrl+F2"]
+
+[[binding]]
+action = "edit.delete_word_back"
+keys = ["Alt+Backspace"]
+
+[[binding]]
+action = "edit.word_prev"
+keys = ["Alt+Left"]
+
+[[binding]]
+action = "edit.word_next"
+keys = ["Alt+Right"]
+
+[[binding]]
+action = "edit.paragraph_prev"
+keys = ["Alt+Up"]
+
+[[binding]]
+action = "edit.paragraph_next"
+keys = ["Alt+Down"]
+
+# Gestures on by default in the macOS-style preset.
+[[gesture]]
+action = "shell.overview"
+gesture = "swipe.up.3"
+enabled = true
+
+[[gesture]]
+action = "desktop.next"
+gesture = "swipe.left.3"
+enabled = true
+
+[[gesture]]
+action = "desktop.prev"
+gesture = "swipe.right.3"
+enabled = true
+
+[[gesture]]
+action = "shell.notifications.toggle"
+gesture = "swipe.left_edge.2"
+enabled = true
