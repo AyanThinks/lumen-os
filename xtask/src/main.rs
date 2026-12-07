@@ -1,16 +1,16 @@
 //! `cargo xtask` — build orchestration for Lumen.
 //!
 //! ```text
-//! cargo xtask build            build user programs, kernel, loader; stage the ESP
-//! cargo xtask run [--headless] boot in QEMU (OVMF), serial on stdio
-//! cargo xtask test             automated boot test: serial assertions + screenshot pixel checks
+//! cargo xtask build            build user programs, initfs, kernel, loader; stage ESP + system disk
+//! cargo xtask run [--headless] [--fresh]   boot in QEMU (OVMF); --fresh recreates the system disk
+//! cargo xtask test [phase1|phase2]         automated QEMU tests (default: all)
 //! cargo xtask clean            remove build outputs
 //! ```
-//! Environment: `LUMEN_OVMF_CODE`, `LUMEN_OVMF_VARS` override firmware paths;
-//! `LUMEN_QEMU` overrides the QEMU binary; `LUMEN_TEST_TIMEOUT` (seconds, default 180).
+//! Environment: `LUMEN_OVMF_CODE`, `LUMEN_OVMF_VARS`, `LUMEN_QEMU`, `LUMEN_TEST_TIMEOUT` (s).
 
 mod boottest;
 mod image;
+mod phase2;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -24,16 +24,46 @@ pub fn out_dir() -> PathBuf {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage: cargo xtask <build|run [--headless]|test|clean>");
+    eprintln!("usage: cargo xtask <build|run [--headless] [--fresh]|test [phase1|phase2]|clean>");
     ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
     let res = match args.first().map(String::as_str) {
-        Some("build") => image::build_all("").map(|a| println!("kernel sha256 {}", a.kernel_sha256)),
-        Some("run") => image::build_all("").and_then(|_| run(args.iter().any(|a| a == "--headless"))),
-        Some("test") => image::build_all("test").and_then(|_| boottest::run()),
+        Some("build") => image::build_all().and_then(|a| {
+            image::stage_esp(&a, "esp", "")?;
+            let disk = out_dir().join("system.img");
+            if !disk.exists() {
+                image::make_system_disk(&disk)?;
+            }
+            println!("kernel sha256 {}\ninitfs sha256 {}", a.kernel_sha256, a.initfs_sha256);
+            Ok(())
+        }),
+        Some("run") => image::build_all().and_then(|a| {
+            let esp = image::stage_esp(&a, "esp", "")?;
+            let disk = out_dir().join("system.img");
+            if has("--fresh") || !disk.exists() {
+                image::make_system_disk(&disk)?;
+            }
+            run(&esp, &disk, has("--headless"))
+        }),
+        Some("test") => image::build_all().and_then(|a| {
+            let which = args.get(1).map(String::as_str).unwrap_or("all");
+            let mut failed = Vec::new();
+            if matches!(which, "all" | "phase1")
+                && let Err(e) = boottest::run(&a)
+            {
+                failed.push(e);
+            }
+            if matches!(which, "all" | "phase2")
+                && let Err(e) = phase2::run(&a)
+            {
+                failed.push(e);
+            }
+            if failed.is_empty() { Ok(()) } else { Err(failed.join("; ")) }
+        }),
         Some("clean") => clean(),
         _ => return usage(),
     };
@@ -48,7 +78,6 @@ fn main() -> ExitCode {
 
 pub type Result<T = ()> = std::result::Result<T, String>;
 
-/// Run a command, failing with a readable message.
 pub fn sh(cmd: &mut Command) -> Result {
     let shown = format!("{cmd:?}");
     let st = cmd.status().map_err(|e| format!("cannot run {shown}: {e}"))?;
@@ -86,11 +115,16 @@ pub fn ovmf() -> Result<(PathBuf, PathBuf)> {
     }
 }
 
-/// Base QEMU command line shared by `run` and `test`.
-pub fn qemu_base(esp: &Path) -> Result<Command> {
+/// KVM is used only if /dev/kvm exists *and* this user may open it read-write.
+pub fn kvm_available() -> bool {
+    std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok()
+}
+
+/// QEMU command line: q35, OVMF, the ESP as a virtio disk (FAT view of a host directory), and
+/// optionally the Strata system disk as a second virtio disk.
+pub fn qemu_base(esp: &Path, system_disk: Option<&Path>) -> Result<Command> {
     let (code, vars) = ovmf()?;
-    let out = out_dir();
-    let vars_copy = out.join("OVMF_VARS.fd");
+    let vars_copy = out_dir().join(format!("OVMF_VARS-{}.fd", esp.file_name().unwrap().to_string_lossy()));
     std::fs::copy(&vars, &vars_copy).map_err(|e| format!("copy OVMF vars: {e}"))?;
     let mut c = Command::new(std::env::var("LUMEN_QEMU").unwrap_or_else(|_| "qemu-system-x86_64".into()));
     c.args(["-machine", "q35", "-cpu", "max", "-m", "512M", "-smp", "1", "-no-reboot"])
@@ -100,32 +134,32 @@ pub fn qemu_base(esp: &Path) -> Result<Command> {
         .arg("-drive")
         .arg(format!("if=pflash,format=raw,file={}", vars_copy.display()))
         .arg("-drive")
-        .arg(format!("format=raw,file=fat:rw:{}", esp.display()));
+        .arg(format!("if=none,id=esp,format=raw,readonly=on,file=fat:{}", esp.display()))
+        .args(["-device", "virtio-blk-pci,drive=esp,bootindex=0"]);
+    if let Some(d) = system_disk {
+        c.arg("-drive")
+            .arg(format!("if=none,id=sys,format=raw,file={}", d.display()))
+            .args(["-device", "virtio-blk-pci,drive=sys"]);
+    }
     if kvm_available() {
         c.args(["-accel", "kvm"]);
     }
     Ok(c)
 }
 
-/// KVM is used only if /dev/kvm exists *and* this user may open it read-write.
-pub fn kvm_available() -> bool {
-    std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok()
-}
-
-fn run(headless: bool) -> Result {
-    let mut c = qemu_base(&out_dir().join("esp"))?;
+fn run(esp: &Path, disk: &Path, headless: bool) -> Result {
+    let mut c = qemu_base(esp, Some(disk))?;
     c.args(["-serial", "stdio"]);
     if headless {
         c.args(["-display", "none"]);
     }
-    eprintln!("xtask: booting Lumen in QEMU (serial log below; close the window or Ctrl+C to stop)");
+    eprintln!("xtask: booting Lumen in QEMU (serial log below; type in the window, or on this terminal for the shell)");
     let st = c.status().map_err(|e| format!("cannot start QEMU: {e}"))?;
-    // 33 = kernel requested success exit via isa-debug-exit.
     if st.success() || st.code() == Some(33) { Ok(()) } else { Err(format!("QEMU exited with {st}")) }
 }
 
 fn clean() -> Result {
-    for d in ["kernel/target", "boot/lumen-boot/target", "user/hello/target", "target/lumen"] {
+    for d in ["kernel/target", "boot/lumen-boot/target", "target"] {
         let _ = std::fs::remove_dir_all(root().join(d));
     }
     Ok(())

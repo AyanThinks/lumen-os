@@ -20,6 +20,12 @@ pub const USER: u64 = 1 << 2;
 pub const HUGE: u64 = 1 << 7;
 pub const GLOBAL: u64 = 1 << 8;
 pub const NO_EXEC: u64 = 1 << 63;
+const PWT: u64 = 1 << 3;
+const PCD: u64 = 1 << 4;
+/// With our PAT programming (see `init_pat`): PWT alone selects write-combining…
+pub const CACHE_WC: u64 = PWT;
+/// …and PCD|PWT selects strong uncached (device registers).
+pub const CACHE_UC: u64 = PWT | PCD;
 const ADDR: u64 = 0x000F_FFFF_FFFF_F000;
 
 const PAGE: u64 = 4096;
@@ -75,6 +81,54 @@ pub fn map_page(pml4: u64, virt: u64, phys: u64, flags: u64) {
     }
 }
 
+/// Remove the 4 KiB mapping of `virt`; returns the physical frame it pointed to.
+pub fn unmap_page(pml4: u64, virt: u64) -> Option<u64> {
+    let mut t = pml4;
+    for shift in [39u64, 30, 21] {
+        let e = table(t)[((virt >> shift) & 511) as usize];
+        if e & PRESENT == 0 || e & HUGE != 0 {
+            return None;
+        }
+        t = e & ADDR;
+    }
+    let e = &mut table(t)[((virt >> 12) & 511) as usize];
+    if *e & PRESENT == 0 {
+        return None;
+    }
+    let phys = *e & ADDR;
+    *e = 0;
+    if cpu::cr3() & ADDR == pml4 || virt >= 0xFFFF_8000_0000_0000 {
+        cpu::invlpg(virt);
+    }
+    Some(phys)
+}
+
+/// Free every page-table frame of the lower (user) half, then the PML4 itself. Leaf frames are
+/// owned by VMOs and are not touched. `pml4` must not be the active address space.
+pub fn free_address_space(pml4: u64) {
+    assert!(cpu::cr3() & ADDR != pml4, "freeing the active address space");
+    fn free_level(t: u64, level: u32) {
+        if level > 1 {
+            for i in 0..512 {
+                let e = table(t)[i];
+                if e & PRESENT != 0 && e & HUGE == 0 {
+                    free_level(e & ADDR, level - 1);
+                }
+            }
+        }
+        // SAFETY: page-table frame owned exclusively by this dying address space.
+        unsafe { frame::free(t) };
+    }
+    for i in 0..256 {
+        let e = table(pml4)[i];
+        if e & PRESENT != 0 {
+            free_level(e & ADDR, 3);
+        }
+    }
+    // SAFETY: as above; kernel-half entries point to shared tables that are not freed.
+    unsafe { frame::free(pml4) };
+}
+
 /// Translate `virt` in address space `pml4`; returns (phys, effective leaf flags).
 pub fn translate(pml4: u64, virt: u64) -> Option<(u64, u64)> {
     let mut t = pml4;
@@ -118,6 +172,14 @@ unsafe extern "C" {
     static __data_end: u8;
 }
 
+/// PAT entries: 0 WB, 1 WC, 2 UC-, 3 UC (repeated for 4–7). Only entry 1 differs from the reset value.
+fn init_pat() {
+    if cpu::cpuid(1, 0).edx & (1 << 16) != 0 {
+        // SAFETY: done before any WC mapping exists; entries 0, 2, 3 keep their reset meaning.
+        unsafe { cpu::wrmsr(0x277, 0x0007_0106_0007_0106) };
+    }
+}
+
 pub struct Features {
     pub nx: bool,
     pub smep: bool,
@@ -143,6 +205,7 @@ pub fn init(bi: &BootInfo) -> Features {
     // SAFETY: CR0.WP makes the kernel honour read-only pages; the kernel never writes to RO pages.
     unsafe { cpu::set_cr0(cpu::cr0() | (1 << 16)) };
 
+    init_pat();
     let pml4 = alloc_table();
     {
         let t = table(pml4);

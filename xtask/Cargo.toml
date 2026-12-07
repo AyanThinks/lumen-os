@@ -10,3 +10,4 @@ description = "Build orchestration for Lumen: `cargo xtask build|run|test|clean`
 sha2 = "0.11"
 png = "0.18"
 serde_json = "1"
+lumen-strata = { path = "../lib/strata" }

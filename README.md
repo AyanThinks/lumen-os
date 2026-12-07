@@ -13,10 +13,11 @@ It ships with no ads, no forced updates, and no telemetry by default.
 | Phase | State |
 |---|---|
 | 0: specs, tokens, shortcut map | ✅ approved |
-| **1: bootable kernel in QEMU** | ✅ **complete**. Boots via our UEFI loader into a Rust kernel with paging, interrupts, preemptive scheduling, ring-3 processes and a Liquid Glass boot splash. Verified by `cargo xtask test`. See [docs/09-roadmap.md](docs/09-roadmap.md#phase-1-results). |
-| 2: drivers, filesystem, terminal | next |
+| 1: bootable kernel in QEMU | ✅ complete ([results](docs/09-roadmap.md#phase-1-results)) |
+| **2: drivers, filesystem, terminal** | ✅ **complete**. It's a capability microkernel with user-space drivers (virtio-blk with MSI-X, PS/2), the Strata CoW filesystem with snapshots, the ESP at `/boot`, a glass terminal and a shell. Crashed drivers are restarted, and data survives power cuts. [Results](docs/phases/phase-2.md#results). |
+| 3: compositor + glass renderer + WM | next |
 
-![Phase 1 boot splash, captured by the automated boot test](docs/img/phase1-boot-splash.png)
+![Phase 2: glass terminal on Lumen, captured by the automated test](docs/img/phase2-terminal.png)
 
 ## Build, run, test (Phase 1)
 
@@ -29,13 +30,13 @@ sudo apt-get install -y qemu-system-x86 ovmf      # Debian/Ubuntu; Fedora: qemu-
 cargo xtask test            # build + automated boot test (serial, screenshot pixel checks, tamper test)
 ```
 ```bash
-cargo xtask run             # boot in a QEMU window; serial log on the terminal
+cargo xtask run             # boot in a QEMU window; type in the window or on this terminal
 ```
 ```bash
 cargo xtask run --headless  # same, no window
 ```
 
-`cargo xtask test` writes `target/lumen/boot-screen.png`, `boot-serial.log` and `boot-test-report.txt`.
+`cargo xtask test` writes its screenshots, logs and reports to `target/lumen/`. Host tests: `cargo test -p lumen-strata -p lumen-fat -p lumen-proto -p lumen-abi -p lumen-elf -p lumen-glass`. That includes the Strata crash torture suite; set `STRATA_TORTURE=20000` for the long soak.
 For real hardware (untested so far), copy `target/lumen/esp/*` to a FAT32 USB stick and boot it with Secure Boot **disabled**. The loader isn't signed until Phase 6.
 
 ## Repository docs

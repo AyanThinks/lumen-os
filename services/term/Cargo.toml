@@ -1,0 +1,18 @@
+[package]
+name = "lumen-term"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Glass terminal on the framebuffer, mirrored to the serial port."
+
+[[bin]]
+name = "term"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-proto = { path = "../../lib/proto" }
+lumen-glass = { path = "../../lib/glass" }
+noto-sans-mono-bitmap = { version = "0.4", default-features = false, features = ["regular", "bold", "size_16", "size_20", "unicode-basic-latin", "unicode-specials"] }

@@ -11,7 +11,7 @@ use crate::arch::paging::{self, GLOBAL, NO_EXEC, WRITABLE};
 use crate::sync::IrqLock;
 
 pub const HEAP_BASE: u64 = 0xFFFF_C000_0000_0000;
-pub const HEAP_SIZE: u64 = 8 << 20;
+pub const HEAP_SIZE: u64 = 32 << 20;
 
 struct KernelHeap(IrqLock<Heap>);
 

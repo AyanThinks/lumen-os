@@ -15,6 +15,7 @@ use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::image::{Artifacts, stage_esp};
 use crate::{Result, out_dir, qemu_base, root};
 
 struct Check {
@@ -43,8 +44,9 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-pub fn run() -> Result {
+pub fn run(a: &Artifacts) -> Result {
     let out = out_dir();
+    let esp = stage_esp(a, "esp-splash", "test splash-only")?;
     let sock = out.join("qemu-monitor.sock");
     let ppm = out.join("boot-screen.ppm");
     let _ = std::fs::remove_file(&sock);
@@ -52,7 +54,7 @@ pub fn run() -> Result {
     let timeout =
         Duration::from_secs(std::env::var("LUMEN_TEST_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(180));
 
-    let mut cmd = qemu_base(&out.join("esp"))?;
+    let mut cmd = qemu_base(&esp, None)?;
     cmd.args(["-display", "none", "-serial", "stdio"])
         .arg("-monitor")
         .arg(format!("unix:{},server,nowait", sock.display()))
@@ -129,10 +131,11 @@ pub fn run() -> Result {
         checks.push(Check { ok: false, name: "screenshot captured".into(), detail: "no screendump".into() });
     }
 
-    checks.push(tamper_test()?);
+    checks.push(tamper_test(a, "kernel.elf", "kernel SHA-256 mismatch")?);
+    checks.push(tamper_test(a, "initfs", "initfs SHA-256 mismatch")?);
 
     let mut report = format!(
-        "Lumen Phase 1 boot test — {} — accel {}\n\n",
+        "Lumen Phase 1 boot test (splash-only boot) — {} — accel {}\n\n",
         std::env::var("GITHUB_SHA").unwrap_or_else(|_| "local".into()),
         if kvm { "KVM" } else { "TCG" }
     );
@@ -147,24 +150,17 @@ pub fn run() -> Result {
     if failed == 0 { Ok(()) } else { Err(format!("{failed} boot test check(s) failed")) }
 }
 
-/// Secure-boot-chain negative test: flip one byte of the kernel; the loader must refuse it.
-fn tamper_test() -> Result<Check> {
-    let out = out_dir();
-    let (good, bad) = (out.join("esp"), out.join("esp-tampered"));
-    let _ = std::fs::remove_dir_all(&bad);
-    for sub in ["EFI/BOOT", "lumen"] {
-        std::fs::create_dir_all(bad.join(sub)).map_err(|e| e.to_string())?;
-    }
-    for f in ["EFI/BOOT/BOOTX64.EFI", "lumen/cmdline"] {
-        std::fs::copy(good.join(f), bad.join(f)).map_err(|e| e.to_string())?;
-    }
-    let mut k = std::fs::read(good.join("lumen/kernel.elf")).map_err(|e| e.to_string())?;
+/// Boot-chain negative test: flip one bit of `file`; the loader must refuse to boot.
+fn tamper_test(a: &Artifacts, file: &str, expect: &str) -> Result<Check> {
+    let bad = stage_esp(a, &format!("esp-tampered-{}", file.replace('.', "-")), "test")?;
+    let path = bad.join("lumen").join(file);
+    let mut k = std::fs::read(&path).map_err(|e| e.to_string())?;
     let mid = k.len() / 2;
     k[mid] ^= 0x01;
-    std::fs::write(bad.join("lumen/kernel.elf"), &k).map_err(|e| e.to_string())?;
+    std::fs::write(&path, &k).map_err(|e| e.to_string())?;
 
-    eprintln!("xtask: tamper test: booting a kernel with one flipped bit (expect refusal)");
-    let mut cmd = qemu_base(&bad)?;
+    eprintln!("xtask: tamper test: booting with one flipped bit in {file} (expect refusal)");
+    let mut cmd = qemu_base(&bad, None)?;
     cmd.args(["-display", "none", "-serial", "stdio"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -184,7 +180,7 @@ fn tamper_test() -> Result<Check> {
     while Instant::now() < deadline && !refused {
         if let Ok(l) = rx.recv_timeout(Duration::from_millis(200)) {
             eprintln!("  | {l}");
-            refused |= l.contains("kernel SHA-256 mismatch: refusing to boot");
+            refused |= l.contains(expect) && l.contains("refusing to boot");
             kernel_ran |= l.starts_with("kernel:");
         }
     }
@@ -197,7 +193,7 @@ fn tamper_test() -> Result<Check> {
     let _ = child.wait();
     Ok(Check {
         ok: refused && !kernel_ran,
-        name: "security: loader refuses a kernel with one flipped bit".into(),
+        name: format!("security: loader refuses {file} with one flipped bit"),
         detail: format!("refused={refused}, kernel executed={kernel_ran}"),
     })
 }
@@ -304,7 +300,7 @@ fn check_serial(log: &[(Duration, String)], kvm: bool) -> Result<Vec<Check>> {
     Ok(out)
 }
 
-struct Image {
+pub struct Image {
     w: usize,
     h: usize,
     px: Vec<u8>,
@@ -315,13 +311,13 @@ impl Image {
         let i = (y as usize * self.w + x as usize) * 3;
         (self.px[i] as f64, self.px[i + 1] as f64, self.px[i + 2] as f64)
     }
-    fn lum(&self, x: i32, y: i32) -> f64 {
+    pub fn lum(&self, x: i32, y: i32) -> f64 {
         let (r, g, b) = self.rgb(x, y);
         0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 }
 
-fn load_ppm(path: &std::path::Path) -> Result<Image> {
+pub fn load_ppm(path: &std::path::Path) -> Result<Image> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     // P6\n<w> <h>\n<max>\n<binary>
     let mut fields = Vec::new();
@@ -345,7 +341,7 @@ fn load_ppm(path: &std::path::Path) -> Result<Image> {
     Ok(Image { w, h, px: data[i..i + w * h * 3].to_vec() })
 }
 
-fn save_png(img: &Image, path: &std::path::Path) -> Result {
+pub fn save_png(img: &Image, path: &std::path::Path) -> Result {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.w as u32, img.h as u32);
     enc.set_color(png::ColorType::Rgb);

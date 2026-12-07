@@ -1,10 +1,12 @@
-//! Lumen kernel — Phase 1.
+//! Lumen kernel.
 //!
-//! Boot sequence (each step logs a line the QEMU boot test asserts on):
-//! serial → GDT/TSS → IDT (+breakpoint test) → frame allocator → own page tables
-//! (+page-fault recovery test) → heap (+alloc test) → glass boot splash → ACPI MADT
-//! → LAPIC timer 1 kHz → scheduler → 2 kernel threads + 3 ring-3 processes →
-//! verification → `all tests passed`.
+//! Boot: serial → GDT/TSS → IDT (+#BP test) → frames → own page tables (+#PF recovery test) →
+//! heap (+alloc test) → DMA pool → glass splash → ACPI → IOAPIC → LAPIC timer → `syscall` MSRs →
+//! scheduler (+preemption test) → `/bin/init` from the verified initfs, holding the root resource.
+//! Everything else (drivers, filesystems, terminal, shell) runs in user space.
+//!
+//! Command-line flags: `test` (exit QEMU on panic), `splash-only` (Phase 1 visual test: stop
+//! after the kernel self-tests, wait for the host, exit).
 #![no_std]
 #![no_main]
 #![deny(clippy::undocumented_unsafe_blocks, unsafe_op_in_unsafe_fn)]
@@ -14,7 +16,9 @@ extern crate alloc;
 #[path = "arch/x86_64/mod.rs"]
 mod arch;
 mod gfx;
+mod initfs;
 mod mm;
+mod object;
 mod sched;
 mod serial;
 mod sync;
@@ -23,17 +27,16 @@ mod syscall;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-use arch::{acpi, apic, cpu, gdt, idt, paging};
-use lumen_abi::{BOOT_MAGIC, BOOT_PROTOCOL_VERSION, BootInfo, HHDM_BASE};
+use arch::{acpi, apic, cpu, gdt, idt, ioapic, paging};
+use lumen_abi::{BOOT_MAGIC, BOOT_PROTOCOL_VERSION, BootInfo, HHDM_BASE, MemoryKind};
 use mm::{frame, heap};
+use object::{Handle, KObj, vmo::Vmo};
 use sched::{State, TICKS};
-
-/// First user program, embedded into the kernel image (Phase 2 moves it to an initfs).
-static USER_HELLO: &[u8] = include_bytes!(env!("LUMEN_USER_HELLO"));
 
 static TEST_MODE: AtomicBool = AtomicBool::new(false);
 static FAILURES: AtomicU32 = AtomicU32::new(0);
@@ -123,6 +126,8 @@ fn kmain(bi: &BootInfo) -> ! {
         "kernel: heap ok (alloc test passed: 800 KB vec, box, 1000-entry btree; {} KiB heap, no leaks)",
         heap::HEAP_SIZE / 1024
     );
+    let dma = frame::init_dma_pool();
+    kprintln!("kernel: dma pool {} MiB at {:#x}", frame::DMA_POOL_PAGES * 4 / 1024, dma);
 
     let t0 = cpu::rdtsc();
     match gfx::splash::draw(&bi.framebuffer) {
@@ -142,19 +147,37 @@ fn kmain(bi: &BootInfo) -> ! {
     let splash_tsc = cpu::rdtsc() - t0;
     step(4);
 
-    match acpi::parse_madt(bi.rsdp_phys) {
-        Ok(m) => kprintln!(
-            "acpi: MADT ok: {} CPU(s), LAPIC {:#x}, IOAPIC {:#x}",
-            m.cpus,
-            m.lapic_phys,
-            m.ioapic_phys.unwrap_or(0)
-        ),
-        Err(e) => check(false, &format!("acpi: {e}")),
+    let acpi_info = match acpi::parse(bi.rsdp_phys) {
+        Ok(m) => {
+            kprintln!(
+                "acpi: MADT ok: {} CPU(s), LAPIC {:#x}, IOAPIC {:#x}, {} override(s); S5 {:?} via PM1a {:?}",
+                m.cpus,
+                m.lapic_phys,
+                m.ioapic_phys.unwrap_or(0),
+                m.overrides.len(),
+                m.s5_typ,
+                m.pm1a_cnt
+            );
+            Some(m)
+        }
+        Err(e) => {
+            check(false, &format!("acpi: {e}"));
+            None
+        }
+    };
+    if let Some(a) = &acpi_info {
+        if let Some(io) = a.ioapic_phys {
+            let n = ioapic::init(io, a.ioapic_gsi_base);
+            kprintln!("kernel: ioapic ok ({} inputs, all masked)", n);
+        }
+        *syscall::ACPI_POWER.lock() = (a.pm1a_cnt, a.s5_typ);
+        *syscall::ISA.lock() = a.overrides.clone();
     }
     step(5);
 
     sched::init();
     let ti = apic::init(TIMER_HZ);
+    arch::syscall_entry::init();
     cpu::enable_interrupts();
     let (k0, c0) = (TICKS.load(Ordering::Relaxed), cpu::rdtsc());
     while TICKS.load(Ordering::Relaxed) < k0 + 100 {
@@ -170,30 +193,21 @@ fn kmain(bi: &BootInfo) -> ! {
         ti.lapic_ticks_per_ms,
         ti.tsc_mhz
     );
+    kprintln!("kernel: syscall entry ok (LSTAR, SFMASK IF|DF|TF|AC|NT)");
     step(6);
 
-    // Scheduler test: two CPU-bound kernel threads that never yield. Interleaved output proves preemption.
+    // Preemption self-test: two CPU-bound kernel threads that never yield.
     let a = sched::spawn_kernel("A", worker, 0);
     let b = sched::spawn_kernel("B", worker, 1);
-    // Ring-3 tests: one well-behaved program and two that must be killed by the kernel.
-    let spawn = |name, mode| sched::spawn_user(name, USER_HELLO, mode).unwrap_or_else(|e| panic!("spawn {name}: {e}"));
-    let hello = spawn("hello", 0);
-    let snoop = spawn("snoop", 1);
-    let priv_ = spawn("priv", 2);
-    kprintln!("sched: spawned threads A, B and user processes hello, snoop, priv");
-    step(7);
-
     let deadline = TICKS.load(Ordering::Relaxed) + 20_000;
-    let done = |id| matches!(sched::state(id), Some(State::Dead(_)));
-    while !(done(a) && done(b) && done(hello) && done(snoop) && done(priv_)) {
+    let done = |id| matches!(sched::state(id), Some(State::Dead(_)) | None);
+    while !(done(a) && done(b)) {
         if TICKS.load(Ordering::Relaxed) > deadline {
             check(false, "threads finished within 20 s");
             break;
         }
         cpu::wait_for_interrupt();
     }
-    step(8);
-
     let alternations = ALTERNATIONS.load(Ordering::Relaxed);
     check(alternations >= 10, "preemption: at least 10 A/B alternations");
     kprintln!(
@@ -202,15 +216,10 @@ fn kmain(bi: &BootInfo) -> ! {
         sched::switches(),
         sched::SLICE_TICKS
     );
-    let st = |id| sched::state(id).unwrap();
-    check(st(hello) == State::Dead(0), "hello exited with 0");
-    check(st(snoop) == State::Dead(-14), "snoop killed by page fault");
-    check(st(priv_) == State::Dead(-1), "priv killed by #GP");
-    kprintln!("kernel: user isolation verified (hello={:?}, snoop={:?}, priv={:?})", st(hello), st(snoop), st(priv_));
-    step(9);
+    step(8);
 
-    let fs2 = frame::stats();
     let hz = apic::tsc_hz().max(1);
+    let fs2 = frame::stats();
     kprintln!(
         "kernel: memory {} MiB free of {} MiB; heap in use {} KiB",
         fs2.free * 4 / 1024,
@@ -224,7 +233,6 @@ fn kmain(bi: &BootInfo) -> ! {
         (entry_tsc - bi.loader_tsc) * 1000 / hz
     );
     step(BOOT_STEPS);
-
     let failures = FAILURES.load(Ordering::Relaxed);
     if failures == 0 {
         kprintln!("kernel: all tests passed");
@@ -232,8 +240,7 @@ fn kmain(bi: &BootInfo) -> ! {
         kprintln!("kernel: {} test(s) FAILED", failures);
     }
 
-    if TEST_MODE.load(Ordering::Relaxed) {
-        // Give the host harness a moment to take a screenshot, then power off QEMU.
+    if bi.has_flag("splash-only") {
         kprintln!("kernel: waiting for host (screendump), send any byte to exit");
         let until = TICKS.load(Ordering::Relaxed) + 15_000;
         while serial::try_read().is_none() && TICKS.load(Ordering::Relaxed) < until {
@@ -241,9 +248,55 @@ fn kmain(bi: &BootInfo) -> ! {
         }
         qemu_exit(failures == 0);
     }
-    kprintln!("kernel: idle");
+
+    start_init(bi);
     loop {
         cpu::wait_for_interrupt();
+    }
+}
+
+/// Hand control of the machine to user space: spawn `/bin/init` with the root resource.
+fn start_init(bi: &BootInfo) {
+    let ram: Vec<(u64, u64)> = bi.regions[..bi.region_count as usize]
+        .iter()
+        .filter(|r| matches!(r.kind, MemoryKind::Usable | MemoryKind::BootServices | MemoryKind::KernelAndBoot))
+        .map(|r| (r.start, r.start + r.pages * frame::PAGE))
+        .collect();
+    syscall::set_ram_ranges(ram);
+    syscall::set_boot_info(bi.framebuffer, bi.cmdline());
+
+    // SAFETY: the loader placed and verified the initfs here; it is never freed or written.
+    let tar = unsafe { core::slice::from_raw_parts(paging::phys_to_virt(bi.initfs_phys), bi.initfs_size as usize) };
+    let Some(elf) = initfs::find(tar, "bin/init") else {
+        check(false, "initfs contains bin/init");
+        if TEST_MODE.load(Ordering::Relaxed) {
+            qemu_exit(false);
+        }
+        return;
+    };
+    let initfs_vmo = Vmo::boot_readonly(bi.initfs_phys, bi.initfs_size);
+    let handles = alloc::vec![
+        Handle::new(KObj::Root),
+        Handle {
+            obj: KObj::Vmo(Arc::new(initfs_vmo)),
+            rights: lumen_abi::syscall::R_READ
+                | lumen_abi::syscall::R_MAP
+                | lumen_abi::syscall::R_DUPLICATE
+                | lumen_abi::syscall::R_TRANSFER
+        },
+    ];
+    match object::process::spawn("init", elf, handles, 0) {
+        Ok(p) => kprintln!(
+            "kernel: started /bin/init as pid {} ({} KiB initfs); entering idle loop",
+            p.pid,
+            bi.initfs_size / 1024
+        ),
+        Err(e) => {
+            kprintln!("kernel: cannot start /bin/init: {}", lumen_abi::syscall::error_name(e));
+            if TEST_MODE.load(Ordering::Relaxed) {
+                qemu_exit(false);
+            }
+        }
     }
 }
 
@@ -266,8 +319,22 @@ fn worker(id: usize) {
 }
 
 /// QEMU `isa-debug-exit` device: exit status = (value << 1) | 1 → 33 success, 35 failure.
-fn qemu_exit(success: bool) -> ! {
+pub fn qemu_exit(success: bool) -> ! {
     cpu::outb(0xF4, if success { 0x10 } else { 0x11 });
+    cpu::halt_forever()
+}
+
+/// ACPI S5 soft-off. Falls back to halting if the platform does not power down.
+pub fn power_off() -> ! {
+    kprintln!("kernel: powering off");
+    let (pm1a, s5) = *syscall::ACPI_POWER.lock();
+    cpu::disable_interrupts();
+    if let (Some(port), Some(typ)) = (pm1a, s5) {
+        let v: u16 = (typ << 10) | (1 << 13);
+        // SAFETY: PM1a_CNT from the FADT; writing SLP_TYP|SLP_EN enters the requested sleep state.
+        unsafe { core::arch::asm!("out dx, ax", in("dx") port, in("ax") v) };
+    }
+    kprintln!("kernel: ACPI power-off did not take effect; halting");
     cpu::halt_forever()
 }
 

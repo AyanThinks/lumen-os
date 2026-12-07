@@ -1,0 +1,16 @@
+[package]
+name = "lumen-ps2"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "i8042 PS/2 keyboard driver: scancode set 1 to key events (US layout)."
+
+[[bin]]
+name = "ps2"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-proto = { path = "../../lib/proto" }

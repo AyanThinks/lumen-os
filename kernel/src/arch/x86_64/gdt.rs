@@ -90,4 +90,5 @@ pub fn init() {
 pub fn set_kernel_stack(top: u64) {
     // SAFETY: only called with interrupts disabled (scheduler), single CPU.
     unsafe { TSS.rsp[0] = top };
+    super::syscall_entry::set_kernel_stack(top);
 }

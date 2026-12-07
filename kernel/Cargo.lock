@@ -29,6 +29,14 @@ name = "lumen-elf"
 version = "0.1.0"
 
 [[package]]
+name = "lumen-glass"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde_json",
+]
+
+[[package]]
 name = "lumen-kernel"
 version = "0.1.0"
 dependencies = [
@@ -36,7 +44,7 @@ dependencies = [
  "linked_list_allocator",
  "lumen-abi",
  "lumen-elf",
- "serde_json",
+ "lumen-glass",
 ]
 
 [[package]]

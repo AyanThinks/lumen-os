@@ -1,0 +1,11 @@
+[package]
+name = "lumen-strata"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Strata v0: copy-on-write, checksummed, snapshotting filesystem core (no_std + alloc)."
+
+
+[dependencies]
+blake3 = { version = "1", default-features = false, features = ["pure"] }
+

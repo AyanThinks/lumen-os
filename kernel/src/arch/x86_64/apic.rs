@@ -4,7 +4,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::cpu::{inb, outb, rdmsr, rdtsc, wrmsr};
 use super::idt::{VEC_SPURIOUS, VEC_TIMER};
-use super::paging::phys_to_virt;
 
 static LAPIC_VIRT: AtomicU64 = AtomicU64::new(0);
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
@@ -79,7 +78,7 @@ pub fn init(hz: u32) -> TimerInfo {
     let base_msr = rdmsr(0x1B);
     // SAFETY: setting the global-enable bit of IA32_APIC_BASE.
     unsafe { wrmsr(0x1B, base_msr | (1 << 11)) };
-    LAPIC_VIRT.store(phys_to_virt(base_msr & 0xF_FFFF_F000) as u64, Ordering::Relaxed);
+    LAPIC_VIRT.store(crate::mm::map_mmio(base_msr & 0xF_FFFF_F000, 0x1000), Ordering::Relaxed);
 
     write(REG_TPR, 0);
     write(REG_SVR, 0x100 | VEC_SPURIOUS as u32);
@@ -98,4 +97,8 @@ pub fn init(hz: u32) -> TimerInfo {
     write(REG_LVT_TIMER, VEC_TIMER as u32 | (1 << 17)); // periodic
     write(REG_TIMER_INIT, per_ms * 1000 / hz);
     TimerInfo { lapic_id: read(REG_ID) >> 24, lapic_ticks_per_ms: per_ms, tsc_mhz: (t1 - t0) * 50 / 1_000_000 }
+}
+
+pub fn lapic_id() -> u32 {
+    read(REG_ID) >> 24
 }

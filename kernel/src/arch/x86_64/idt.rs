@@ -9,8 +9,9 @@
 use core::arch::global_asm;
 use core::ptr::addr_of;
 
+use super::syscall_entry::SYSCALL_VECTOR;
 use super::{apic, cpu, gdt};
-use crate::{kprintln, sched, syscall};
+use crate::{kprintln, object::irq, sched, syscall};
 
 pub const VEC_TIMER: u8 = 32;
 pub const VEC_YIELD: u8 = 0x81;
@@ -78,20 +79,27 @@ isr_\v:
 .irp v, 32,129,255
     STUB_NOERR \v
 .endr
-STUB_NOERR 128
+/* Device interrupt vectors 48..=127 (IOAPIC GSIs and MSI). */
+.irp v, 48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127
+    STUB_NOERR \v
+.endr
 
 /* (vector, stub address) pairs consumed by idt::init. */
 .section .rodata
 .balign 8
 .global isr_table
 isr_table:
-.irp v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,128,129,255
+.irp v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,129,255
+    .quad \v, isr_\v
+.endr
+.irp v, 48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127
     .quad \v, isr_\v
 .endr
 .global isr_table_end
 isr_table_end:
 
 .section .text
+.global trap_common
 trap_common:
     push rax
     push rbx
@@ -207,7 +215,7 @@ pub fn init() {
     unsafe {
         for &[v, addr] in table {
             let v = v as u8;
-            let dpl = if v == syscall::VECTOR || v == 3 { 3 } else { 0 };
+            let dpl = if v == 3 { 3 } else { 0 };
             let ist = if v == 8 { gdt::IST_DOUBLE_FAULT } else { 0 };
             IDT[v as usize] = gate(addr, dpl, ist);
         }
@@ -260,6 +268,9 @@ const NAMES: [&str; 32] = [
 extern "C" fn trap_dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
     // SAFETY: trap_common passes a pointer to the frame it just built on this stack.
     let f = unsafe { &mut *frame };
+    if f.vector == SYSCALL_VECTOR {
+        return syscall::dispatch(frame);
+    }
     match f.vector as u8 {
         3 => {
             kprintln!("kernel: breakpoint caught at rip={:#x}, resuming", f.rip);
@@ -274,7 +285,7 @@ extern "C" fn trap_dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
                     f.error,
                     f.rip
                 );
-                sched::exit_current(frame, -1)
+                sched::exit_current(frame, -(f.vector as i64) - 100)
             } else {
                 panic!("{} in kernel: err={:#x}\n{:#x?}", NAMES[v as usize], f.error, f);
             }
@@ -284,8 +295,12 @@ extern "C" fn trap_dispatch(frame: *mut TrapFrame) -> *mut TrapFrame {
             sched::on_timer_tick(frame)
         }
         VEC_YIELD => sched::reschedule(frame),
-        syscall::VECTOR => syscall::dispatch(frame),
         VEC_SPURIOUS => frame,
+        v @ irq::FIRST_VECTOR..=irq::LAST_VECTOR => {
+            let woke = irq::dispatch(v);
+            apic::eoi();
+            if woke { sched::reschedule(frame) } else { frame }
+        }
         v => {
             kprintln!("kernel: unexpected vector {}", v);
             frame
@@ -311,7 +326,7 @@ fn page_fault(frame: *mut TrapFrame) -> *mut TrapFrame {
     };
     if f.is_user_mode() {
         kprintln!("kernel: user page fault at {:#x} ({}), rip={:#x}: killing process", addr, why, f.rip);
-        return sched::exit_current(frame, -14);
+        return sched::exit_current(frame, -114);
     }
     if crate::mm::is_stack_guard(addr) {
         panic!("kernel stack overflow (guard page {:#x} hit), rip={:#x}", addr, f.rip);

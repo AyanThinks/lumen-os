@@ -40,6 +40,8 @@ const GIB: u64 = 1 << 30;
 
 /// Hex SHA-256 of kernel.elf, pinned at build time.
 const PINNED_KERNEL_SHA256: &str = env!("LUMEN_KERNEL_SHA256");
+/// Hex SHA-256 of the initfs archive, pinned at build time.
+const PINNED_INITFS_SHA256: &str = env!("LUMEN_INITFS_SHA256");
 
 macro_rules! log {
     ($($t:tt)*) => { serial::_print(format_args!("lumen-boot: {}\n", format_args!($($t)*))) };
@@ -144,6 +146,18 @@ fn main() -> Status {
     }
     log!("kernel loaded at phys {:#x} ({} pages), entry {:#x}", kphys, pages, image.entry);
 
+    // ── 2b. Initial filesystem (verified like the kernel) ───────────────────
+    let initfs = fs.read(cstr16!("\\lumen\\initfs")).unwrap_or_else(|_| die("cannot read \\lumen\\initfs"));
+    let initfs_digest: [u8; 32] = Sha256::digest(&initfs).into();
+    if initfs_digest != parse_hex32(PINNED_INITFS_SHA256) {
+        die("initfs SHA-256 mismatch: refusing to boot");
+    }
+    let initfs_pages = (initfs.len() as u64).div_ceil(PAGE).max(1);
+    let initfs_phys = alloc_pages(initfs_pages);
+    // SAFETY: freshly allocated region of initfs_pages pages, identity mapped.
+    unsafe { ptr::copy_nonoverlapping(initfs.as_ptr(), initfs_phys as *mut u8, initfs.len()) };
+    log!("initfs verified (sha256 {}..., {} bytes)", &PINNED_INITFS_SHA256[..16], initfs.len());
+
     // ── 3. Framebuffer + ACPI ───────────────────────────────────────────────
     let framebuffer = boot::get_handle_for_protocol::<GraphicsOutput>()
         .ok()
@@ -221,7 +235,11 @@ fn main() -> Status {
         (*bi).kernel_size = pages * PAGE;
         (*bi).kernel_sha256 = digest;
         (*bi).hhdm_size = top;
+        (*bi).initfs_phys = initfs_phys;
+        (*bi).initfs_size = initfs.len() as u64;
+        (*bi).initfs_sha256 = initfs_digest;
     }
+    drop(initfs);
     if let Ok(cmd) = fs.read(cstr16!("\\lumen\\cmdline")) {
         // SAFETY: bi points to our zeroed, exclusively owned BootInfo allocation.
         let info = unsafe { &mut *bi };

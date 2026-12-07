@@ -1,0 +1,16 @@
+[package]
+name = "lumen-virtio-blk"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "virtio 1.0 block driver (modern PCI transport, MSI-X, zero-copy DMA into the client buffer)."
+
+[[bin]]
+name = "virtio-blk"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-proto = { path = "../../lib/proto" }

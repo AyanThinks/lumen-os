@@ -1,0 +1,13 @@
+[package]
+name = "lumen-glass"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "CPU Liquid Glass renderer: squircles, layered shadows, backdrop blur, tint, luminous borders; tokens generated from design/tokens/tokens.json."
+
+
+[dependencies]
+libm = "0.2"
+
+[build-dependencies]
+serde_json = "1"

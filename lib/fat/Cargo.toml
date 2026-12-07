@@ -1,0 +1,10 @@
+[package]
+name = "lumen-fat"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Read-only FAT12/16/32 (with long file names) and MBR/GPT partition discovery (no_std + alloc)."
+
+
+[dev-dependencies]
+fatfs = "0.3"

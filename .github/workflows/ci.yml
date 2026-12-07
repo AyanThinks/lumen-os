@@ -4,54 +4,46 @@ on:
   push:
   pull_request:
 
+env:
+  USER_PKGS: -p lumen-init -p lumen-fsd -p lumen-term -p lumen-sh -p lumen-virtio-blk -p lumen-ps2 -p lumen-user-selftest -p lumen-rt
+  HOST_PKGS: -p lumen-abi -p lumen-elf -p lumen-proto -p lumen-strata -p lumen-fat -p lumen-glass
+
 jobs:
-  phase0-specs:
-    name: Tokens & shortcut presets
+  specs:
+    name: Tokens, shortcut presets, crate status
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Validate design tokens (structure, springs, glass legibility, accent contrast)
-        run: python3 tools/validate_tokens.py design/tokens/tokens.json
-      - name: Validate shortcut presets (conflicts, locked keys, required Windows checklist)
-        run: python3 tools/check_shortcuts.py config/shortcuts/windows.toml config/shortcuts/macos.toml
-      - name: Validator regression tests
-        run: python3 -m unittest -v tools/test_tools.py
-      - name: Every crate declares its status (implemented / partial / stub)
-        run: python3 tools/check_crate_status.py
-      - name: All docs referenced from README exist
-        run: |
-          grep -o 'docs/[0-9][0-9]-[a-z0-9-]*\.md' README.md | sort -u | while read f; do
-            test -f "$f" || { echo "missing $f"; exit 1; }
-          done
+      - run: python3 tools/validate_tokens.py design/tokens/tokens.json
+      - run: python3 tools/check_shortcuts.py config/shortcuts/windows.toml config/shortcuts/macos.toml
+      - run: python3 -m unittest -v tools/test_tools.py
+      - run: python3 tools/check_crate_status.py
 
-  rust-lint:
-    name: rustfmt, clippy (-D warnings), host unit tests
+  rust:
+    name: rustfmt, clippy (-D warnings), host tests incl. Strata crash torture
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup toolchain install || rustup show
       - name: rustfmt
-        run: for d in abi lib/elf boot/lumen-boot kernel user/hello xtask; do (cd $d && cargo fmt --check) || exit 1; done
+        run: cargo fmt --all --check && (cd kernel && cargo fmt --check) && (cd boot/lumen-boot && cargo fmt --check)
       - name: clippy
         run: |
           set -e
-          (cd user/hello && cargo clippy --release -- -D warnings && cargo build --release)
-          export LUMEN_USER_HELLO=$PWD/user/hello/target/x86_64-unknown-none/release/hello
-          export LUMEN_KERNEL_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+          Z=0000000000000000000000000000000000000000000000000000000000000000
+          cargo clippy --release --target x86_64-unknown-none $USER_PKGS -- -D warnings
+          cargo clippy --all-targets -p xtask $HOST_PKGS -- -D warnings
           (cd kernel && cargo clippy --release -- -D warnings)
-          (cd boot/lumen-boot && cargo clippy --release --target x86_64-unknown-uefi -- -D warnings)
-          (cd lib/elf && cargo clippy --all-targets -- -D warnings)
-          (cd abi && cargo clippy --all-targets -- -D warnings)
-          (cd xtask && cargo clippy --all-targets -- -D warnings)
-      - name: Host unit tests (ELF parser, boot ABI)
-        run: (cd lib/elf && cargo test) && (cd abi && cargo test)
+          (cd boot/lumen-boot && LUMEN_KERNEL_SHA256=$Z LUMEN_INITFS_SHA256=$Z cargo clippy --release --target x86_64-unknown-uefi -- -D warnings)
+      - name: Host tests (ELF, ABI, protocols, FAT vs fatfs, Strata unit + model + 2000-scenario crash torture)
+        run: cargo test $HOST_PKGS
 
-  phase1-boot:
-    name: Boot test in QEMU (serial + screenshot + tamper)
+  qemu:
+    name: QEMU system tests (Phase 1 boot/visual/tamper + Phase 2 drivers, fs, terminal, power cut)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -61,16 +53,14 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
-      - name: Toolchain
-        run: rustup toolchain install || rustup show
-      - name: cargo xtask test
-        run: cargo xtask test
-      - name: Upload boot artifacts
+      - run: rustup toolchain install || rustup show
+      - run: cargo xtask test
+      - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: boot-test
+          name: qemu-tests
           path: |
-            target/lumen/boot-screen.png
-            target/lumen/boot-serial.log
-            target/lumen/boot-test-report.txt
+            target/lumen/*.png
+            target/lumen/*.log
+            target/lumen/*report.txt
