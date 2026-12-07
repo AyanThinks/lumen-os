@@ -1,0 +1,8 @@
+[package]
+name = "lumen-elf"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Minimal bounds-checked ELF64 reader used by lumen-boot and the kernel's process loader."
+
+[workspace]

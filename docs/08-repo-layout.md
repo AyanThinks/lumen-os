@@ -18,12 +18,14 @@ lumen/
 │   ├── src/ipc/                     # endpoints, call/reply fastpath, notification, rings
 │   ├── src/sched/                   # scheduler (EEVDF-like + RT class)
 │   └── tests/                       # QEMU integration tests (custom test harness)
-├── abi/                             # syscall numbers + IPC schema definitions (shared, no_std)
+├── abi/                             # ✅ boot protocol + syscall numbers (shared, no_std)
+├── user/hello/                      # ✅ first ring-3 program (+ isolation tests)
 ├── lib/
+│   ├── elf/                         # ✅ bounds-checked ELF64 reader (loader + kernel)
 │   ├── rt/                          # user-space runtime (start, alloc, syscalls)
 │   ├── libc/                        # Lumen libc (relibc-style)
 │   ├── ipc-gen/                     # schema → Rust/C stubs generator
-│   └── tokens/                      # build.rs: design/tokens/tokens.json → Rust consts
+│   └── tokens/                      # tokens.json → Rust consts (Phase 1: kernel/build.rs does this for the splash)
 ├── services/
 │   ├── init/  devmgr/  netd/  audiod/  powerd/  searchd/  notifyd/  updated/  pkgd/  gate/  inputd/
 │   └── fs/strata/  fs/fat/  fs/vfs/
@@ -69,3 +71,5 @@ lumen/
 - `unsafe` only in `kernel/`, `drivers/`, `lib/rt`, each block with a `// SAFETY:` comment (clippy `undocumented_unsafe_blocks` = deny).
 - Commit messages follow Conventional Commits. PRs need green CI.
 - License: Apache-2.0 OR MIT for first-party code. `third_party/` keeps upstream licenses.
+
+**Phase 1 notes:** the kernel, loader, user programs and xtask are separate Cargo packages, because they build for different targets. Each has an empty `[workspace]` table and its own `Cargo.lock`, and `cargo xtask` drives them. `tests/boot/expected.txt` holds the ordered serial-log assertions for the boot test. `tools/check_crate_status.py` enforces the README status rule above.

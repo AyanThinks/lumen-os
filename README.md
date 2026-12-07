@@ -8,10 +8,37 @@ Lumen is a from-scratch desktop operating system. It aims for macOS-level visual
 Windows-level productivity and familiarity, and a **Liquid Glass** visual identity.
 It ships with no ads, no forced updates, and no telemetry by default.
 
-## Status: Phase 0 (specification) is complete and awaiting approval
+## Status
 
-Nothing in this repository boots yet. Phase 0 produces the specs, design tokens,
-shortcut map, and the validation tooling that later phases build on.
+| Phase | State |
+|---|---|
+| 0: specs, tokens, shortcut map | ✅ approved |
+| **1: bootable kernel in QEMU** | ✅ **complete**. Boots via our UEFI loader into a Rust kernel with paging, interrupts, preemptive scheduling, ring-3 processes and a Liquid Glass boot splash. Verified by `cargo xtask test`. See [docs/09-roadmap.md](docs/09-roadmap.md#phase-1-results). |
+| 2: drivers, filesystem, terminal | next |
+
+![Phase 1 boot splash, captured by the automated boot test](docs/img/phase1-boot-splash.png)
+
+## Build, run, test (Phase 1)
+
+Prerequisites: `rustup` (the pinned toolchain in `rust-toolchain.toml` installs itself), QEMU and OVMF.
+
+```bash
+sudo apt-get install -y qemu-system-x86 ovmf      # Debian/Ubuntu; Fedora: qemu-system-x86 edk2-ovmf
+```
+```bash
+cargo xtask test            # build + automated boot test (serial, screenshot pixel checks, tamper test)
+```
+```bash
+cargo xtask run             # boot in a QEMU window; serial log on the terminal
+```
+```bash
+cargo xtask run --headless  # same, no window
+```
+
+`cargo xtask test` writes `target/lumen/boot-screen.png`, `boot-serial.log` and `boot-test-report.txt`.
+For real hardware (untested so far), copy `target/lumen/esp/*` to a FAT32 USB stick and boot it with Secure Boot **disabled**. The loader isn't signed until Phase 6.
+
+## Repository docs
 
 | Doc | Contents |
 |---|---|
@@ -31,12 +58,14 @@ Machine-readable sources of truth (checked in CI):
 - `design/tokens/tokens.json`: every design token (blur tiers, tints, radii, borders, shadows, motion).
 - `config/shortcuts/*.toml`: the default (Windows) and macOS-style shortcut presets.
 
-## Verify Phase 0 locally
+## Verify the Phase 0 specs locally
 
 ```bash
 python3 tools/validate_tokens.py design/tokens/tokens.json
 python3 tools/check_shortcuts.py config/shortcuts/windows.toml config/shortcuts/macos.toml
 ```
+```bash
+python3 tools/check_crate_status.py
+```
 
-Both scripts use only the Python 3.11+ standard library. CI runs the same checks
-(`.github/workflows/ci.yml`).
+These scripts use only the Python 3.11+ standard library. CI (`.github/workflows/ci.yml`) runs them, plus rustfmt, clippy `-D warnings`, host unit tests, and the QEMU boot test.

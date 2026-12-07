@@ -1,0 +1,6 @@
+# Host-side workspace. The loader, kernel and user programs are separate
+# packages for bare-metal targets and are built through `cargo xtask`.
+[workspace]
+resolver = "2"
+members = ["xtask"]
+exclude = ["abi", "boot/lumen-boot", "kernel", "user/hello"]

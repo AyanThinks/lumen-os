@@ -1,0 +1,31 @@
+[package]
+name = "lumen-kernel"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Lumen kernel (Phase 1: x86_64, single CPU, preemptive scheduler, ring-3 processes)."
+
+[workspace]
+
+[[bin]]
+name = "kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-abi = { path = "../abi" }
+lumen-elf = { path = "../lib/elf" }
+linked_list_allocator = { version = "0.10", default-features = false }
+libm = "0.2"
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+debug = true
+
+[build-dependencies]
+serde_json = "1"

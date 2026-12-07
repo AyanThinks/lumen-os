@@ -51,7 +51,7 @@ This is a soft elongated highlight along the top-left border arc. Its angle foll
 ## 2. Geometry
 
 ### 2.1 Squircle corners
-All corners are continuous-curvature superellipse blends (smoothing 0.6, the "iOS-style" G2 continuity). They are rendered from an SDF in the fragment shader, so one shader produces fill, border, inner glow, refraction normal, and anti-aliasing at any scale.
+All corners are continuous superellipse curves. **Exact definition** (implemented in the Phase 1 splash and checked by the boot test): a corner of radius `r` and smoothing `s` (token `radius.smoothing` = 0.6) is the superellipse `|x/a|^n + |y/a|^n = 1` with extent `a = r(1+s)`. The exponent `n` is chosen so that its 45° inset equals that of a circular corner of radius `r`, i.e. `a(1 − 2^(−1/n)) = r(1 − 1/√2)`. For `panel` (r = 28) that gives a = 44.8 and n ≈ 3.43. So "radius 28" looks as round as a 28 px circle at the diagonal, but the curve eases into the straight edges with no curvature jump. If `a` would exceed half the shape's width or height, it's clamped. The GPU renderer (Phase 3) evaluates the same curve as an SDF in the fragment shader, so one shader produces fill, border, inner glow, refraction normal, and anti-aliasing at any scale.
 
 | Token | px | Use |
 |---|---|---|

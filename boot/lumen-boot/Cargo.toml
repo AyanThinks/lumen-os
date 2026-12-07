@@ -1,0 +1,24 @@
+[package]
+name = "lumen-boot"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Lumen UEFI loader: verifies and loads the kernel ELF, builds page tables, exits boot services, jumps."
+
+[workspace]
+
+[dependencies]
+lumen-abi = { path = "../../abi" }
+lumen-elf = { path = "../../lib/elf" }
+uefi = { version = "0.41", default-features = false, features = ["panic_handler", "global_allocator", "alloc"] }
+sha2 = { version = "0.11", default-features = false }
+log = "0.4"
+
+[profile.release]
+debug = true
+
+[[bin]]
+name = "lumen-boot"
+path = "src/main.rs"
+test = false
+bench = false

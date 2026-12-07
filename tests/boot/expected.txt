@@ -1,0 +1,30 @@
+# Phase 1 boot test: every line must appear in the serial log, in this order.
+# (Substring match. Thread A/B round lines and timing are checked separately.)
+lumen-boot: starting
+lumen-boot: kernel verified (sha256
+lumen-boot: page tables: identity + HHDM
+lumen-boot: cmdline: "test"
+lumen-boot: jumping to kernel
+kernel: Lumen
+kernel: gdt+tss ok
+kernel: idt ok
+kernel: breakpoint caught at rip=
+kernel: exception test 1/2 passed (breakpoint)
+kernel: frames:
+kernel: paging ok (own PML4, W^X kernel sections, NX direct map, identity map removed
+kernel: exception test 2/2 passed (page fault at 0xdead0000 caught and recovered)
+kernel: heap ok (alloc test passed
+splash: card x=
+acpi: MADT ok:
+kernel: apic timer 1000Hz
+sched: spawned threads A, B and user processes hello, snoop, priv
+user[hello]: hello from ring 3 (cpl=3)
+user[hello]: kernel pointer passed to syscall rejected with EFAULT
+kernel: user page fault at 0xffffffff80000000 (user access to supervisor page)
+kernel: user fault #GP general protection
+user[hello]: exit(0)
+sched: preemption verified
+kernel: user isolation verified (hello=Dead(0), snoop=Dead(-14), priv=Dead(-1))
+kernel: timing: loader handoff -> tests done
+kernel: all tests passed
+kernel: waiting for host
