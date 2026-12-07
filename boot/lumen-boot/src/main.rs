@@ -1,9 +1,9 @@
 //! lumen-boot: the Lumen UEFI loader.
 //!
-//! 1. Reads `\lumen\kernel.elf` from the boot volume.
-//! 2. Verifies its SHA-256 against the digest pinned into this loader at build
-//!    time (`LUMEN_KERNEL_SHA256`, set by `cargo xtask`). Phase 6 replaces this
-//!    with an Ed25519 signature check under Secure Boot.
+//! 1. Chooses an A/B slot from `\lumen\boot.cfg` (`active`, `pending`, `tries`): a pending
+//!    slot gets 3 counted attempts, then the loader rolls back to `active` (ADR-012).
+//! 2. Verifies the slot's manifest signature (Ed25519, public key pinned into this loader at
+//!    build time as `LUMEN_PUBKEY`), then the SHA-256 of `kernel.elf` and `initfs` against it.
 //! 3. Loads PT_LOAD segments into one contiguous physical allocation.
 //! 4. Builds page tables: identity map + higher-half direct map (2 MiB pages)
 //!    and the kernel image at `KERNEL_VIRT_BASE` (4 KiB pages).
@@ -38,10 +38,77 @@ const KERNEL_MEMORY: MemoryType = MemoryType::custom(0x8000_0001);
 const PAGE: u64 = 4096;
 const GIB: u64 = 1 << 30;
 
-/// Hex SHA-256 of kernel.elf, pinned at build time.
-const PINNED_KERNEL_SHA256: &str = env!("LUMEN_KERNEL_SHA256");
-/// Hex SHA-256 of the initfs archive, pinned at build time.
-const PINNED_INITFS_SHA256: &str = env!("LUMEN_INITFS_SHA256");
+/// Ed25519 public key (hex) that signs slot manifests, pinned at build time.
+const PINNED_PUBKEY: &str = env!("LUMEN_PUBKEY");
+const MAX_TRIES: u32 = 3;
+
+/// `\lumen\boot.cfg`: fixed 512 bytes of `key=value` lines, rewritten in place.
+struct BootCfg {
+    active: u8,
+    pending: Option<u8>,
+    tries: u32,
+}
+
+impl BootCfg {
+    fn parse(b: &[u8]) -> BootCfg {
+        let mut c = BootCfg { active: b'a', pending: None, tries: 0 };
+        let text = core::str::from_utf8(&b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())]).unwrap_or("");
+        for l in text.lines() {
+            match l.trim().split_once('=') {
+                Some(("active", v)) if v == "a" || v == "b" => c.active = v.as_bytes()[0],
+                Some(("pending", v)) if v == "a" || v == "b" => c.pending = Some(v.as_bytes()[0]),
+                Some(("tries", v)) => c.tries = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        c
+    }
+    fn render(&self) -> [u8; 512] {
+        let mut out = [b' '; 512];
+        let mut w = alloc::string::String::new();
+        let p = self.pending.map_or("none", |p| if p == b'a' { "a" } else { "b" });
+        let _ = core::fmt::write(
+            &mut w,
+            format_args!("active={}\npending={}\ntries={}\n", self.active as char, p, self.tries),
+        );
+        out[..w.len()].copy_from_slice(w.as_bytes());
+        out[511] = b'\n';
+        out
+    }
+}
+
+/// A verified slot manifest: (kernel sha256, kernel size, initfs sha256, initfs size, version).
+struct Slot {
+    kernel: ([u8; 32], usize),
+    initfs: ([u8; 32], usize),
+    version: u32,
+}
+
+fn verify_slot(fs: &mut uefi::fs::FileSystem, slot: u8) -> Result<Slot, &'static str> {
+    let name = |f: &str| alloc::format!("\\lumen\\slot-{}\\{}", slot as char, f);
+    let path = |f: &str| uefi::CString16::try_from(name(f).as_str()).map_err(|_| "path");
+    let m = fs.read(path("manifest")?.as_ref()).map_err(|_| "cannot read slot manifest")?;
+    let sig = fs.read(path("manifest.sig")?.as_ref()).map_err(|_| "cannot read slot signature")?;
+    let text = &m[..m.iter().position(|&b| b == 0).unwrap_or(m.len())];
+    let key = ed25519_compact::PublicKey::from_slice(&parse_hex32(PINNED_PUBKEY)).map_err(|_| "bad pinned key")?;
+    let sig =
+        ed25519_compact::Signature::from_slice(sig.get(..64).ok_or("short signature")?).map_err(|_| "bad signature")?;
+    key.verify(text, &sig).map_err(|_| "slot manifest signature does not verify")?;
+    let text = core::str::from_utf8(text).map_err(|_| "manifest not UTF-8")?;
+    if text.lines().next() != Some("lumen-slot1") {
+        return Err("not a lumen-slot1 manifest");
+    }
+    let file = |k: &str| -> Result<([u8; 32], usize), &'static str> {
+        let v = text.lines().find_map(|l| l.strip_prefix(k)).ok_or("manifest field missing")?;
+        let (h, n) = v.split_once(' ').ok_or("manifest field")?;
+        if h.len() != 64 {
+            return Err("manifest hash");
+        }
+        Ok((parse_hex32(h), n.trim().parse().map_err(|_| "manifest size")?))
+    };
+    let version = text.lines().find_map(|l| l.strip_prefix("version=")).and_then(|v| v.parse().ok()).unwrap_or(0);
+    Ok(Slot { kernel: file("kernel=")?, initfs: file("initfs=")?, version })
+}
 
 macro_rules! log {
     ($($t:tt)*) => { serial::_print(format_args!("lumen-boot: {}\n", format_args!($($t)*))) };
@@ -62,6 +129,10 @@ fn alloc_pages(count: u64) -> u64 {
     // SAFETY: freshly allocated, identity-mapped by firmware, `count` pages long.
     unsafe { ptr::write_bytes(addr as *mut u8, 0, (count * PAGE) as usize) };
     addr
+}
+
+fn hex16(d: &[u8; 32]) -> alloc::string::String {
+    d[..8].iter().map(|b| alloc::format!("{b:02x}")).collect()
 }
 
 fn parse_hex32(s: &str) -> [u8; 32] {
@@ -119,15 +190,60 @@ fn main() -> Status {
     serial::init();
     log!("starting (protocol v{})", BOOT_PROTOCOL_VERSION);
 
-    // ── 1. Read and verify the kernel ────────────────────────────────────────
+    // ── 1. Choose a slot (A/B with counted trials) and verify it ─────────────
     let fs = boot::get_image_file_system(boot::image_handle()).unwrap_or_else(|_| die("no boot filesystem"));
     let mut fs = uefi::fs::FileSystem::new(fs);
-    let kernel = fs.read(cstr16!("\\lumen\\kernel.elf")).unwrap_or_else(|_| die("cannot read \\lumen\\kernel.elf"));
+    let mut cfg = fs.read(cstr16!("\\lumen\\boot.cfg")).map(|b| BootCfg::parse(&b)).unwrap_or(BootCfg {
+        active: b'a',
+        pending: None,
+        tries: 0,
+    });
+    let mut slot = cfg.active;
+    if let Some(p) = cfg.pending {
+        if cfg.tries < MAX_TRIES {
+            cfg.tries += 1;
+            slot = p;
+            log!("trying pending slot {} (attempt {} of {})", p as char, cfg.tries, MAX_TRIES);
+        } else {
+            log!("slot {} failed {} boot attempts: rolling back to slot {}", p as char, MAX_TRIES, cfg.active as char);
+            cfg.pending = None;
+            cfg.tries = 0;
+        }
+        // The attempt is recorded before the slot runs, so hangs and crashes count too.
+        if fs.write(cstr16!("\\lumen\\boot.cfg"), cfg.render()).is_err() {
+            log!("warning: boot.cfg is read-only; attempts are not being counted");
+        }
+    }
+    let manifest = match verify_slot(&mut fs, slot) {
+        Ok(m) => m,
+        Err(e) if cfg.pending == Some(slot) => {
+            log!("slot {} rejected ({}): falling back to slot {}", slot as char, e, cfg.active as char);
+            cfg.pending = None;
+            cfg.tries = 0;
+            let _ = fs.write(cstr16!("\\lumen\\boot.cfg"), cfg.render());
+            slot = cfg.active;
+            verify_slot(&mut fs, slot).unwrap_or_else(|e| {
+                log!("{}", e);
+                die("slot manifest rejected: refusing to boot")
+            })
+        }
+        Err(e) => {
+            log!("{}", e);
+            die("slot manifest rejected: refusing to boot")
+        }
+    };
+    log!("slot {} (version {}): manifest signature verified", slot as char, manifest.version);
+    let slot_path = |f: &str| {
+        uefi::CString16::try_from(alloc::format!("\\lumen\\slot-{}\\{}", slot as char, f).as_str())
+            .unwrap_or_else(|_| die("path"))
+    };
+    let mut kernel = fs.read(slot_path("kernel.elf").as_ref()).unwrap_or_else(|_| die("cannot read kernel.elf"));
+    kernel.truncate(manifest.kernel.1);
     let digest: [u8; 32] = Sha256::digest(&kernel).into();
-    if digest != parse_hex32(PINNED_KERNEL_SHA256) {
+    if kernel.len() != manifest.kernel.1 || digest != manifest.kernel.0 {
         die("kernel SHA-256 mismatch: refusing to boot");
     }
-    log!("kernel verified (sha256 {}..., {} bytes)", &PINNED_KERNEL_SHA256[..16], kernel.len());
+    log!("kernel verified (sha256 {}..., {} bytes)", hex16(&digest), kernel.len());
 
     // ── 2. Load ELF segments ────────────────────────────────────────────────
     let image = elf::parse(&kernel).unwrap_or_else(|e| die(e));
@@ -147,16 +263,17 @@ fn main() -> Status {
     log!("kernel loaded at phys {:#x} ({} pages), entry {:#x}", kphys, pages, image.entry);
 
     // ── 2b. Initial filesystem (verified like the kernel) ───────────────────
-    let initfs = fs.read(cstr16!("\\lumen\\initfs")).unwrap_or_else(|_| die("cannot read \\lumen\\initfs"));
+    let mut initfs = fs.read(slot_path("initfs").as_ref()).unwrap_or_else(|_| die("cannot read initfs"));
+    initfs.truncate(manifest.initfs.1);
     let initfs_digest: [u8; 32] = Sha256::digest(&initfs).into();
-    if initfs_digest != parse_hex32(PINNED_INITFS_SHA256) {
+    if initfs.len() != manifest.initfs.1 || initfs_digest != manifest.initfs.0 {
         die("initfs SHA-256 mismatch: refusing to boot");
     }
     let initfs_pages = (initfs.len() as u64).div_ceil(PAGE).max(1);
     let initfs_phys = alloc_pages(initfs_pages);
     // SAFETY: freshly allocated region of initfs_pages pages, identity mapped.
     unsafe { ptr::copy_nonoverlapping(initfs.as_ptr(), initfs_phys as *mut u8, initfs.len()) };
-    log!("initfs verified (sha256 {}..., {} bytes)", &PINNED_INITFS_SHA256[..16], initfs.len());
+    log!("initfs verified (sha256 {}..., {} bytes)", hex16(&initfs_digest), initfs.len());
 
     // ── 3. Framebuffer + ACPI ───────────────────────────────────────────────
     let framebuffer = boot::get_handle_for_protocol::<GraphicsOutput>()
@@ -240,13 +357,24 @@ fn main() -> Status {
         (*bi).initfs_sha256 = initfs_digest;
     }
     drop(initfs);
-    if let Ok(cmd) = fs.read(cstr16!("\\lumen\\cmdline")) {
+    {
+        let mut cmd = fs.read(cstr16!("\\lumen\\cmdline")).unwrap_or_default();
+        while cmd.last().is_some_and(|c| c.is_ascii_whitespace()) {
+            cmd.pop();
+        }
         // SAFETY: bi points to our zeroed, exclusively owned BootInfo allocation.
         let info = unsafe { &mut *bi };
         let n = cmd.len().min(lumen_abi::MAX_CMDLINE);
         info.cmdline[..n].copy_from_slice(&cmd[..n]);
         info.cmdline_len = n as u32;
         log!("cmdline: \"{}\"", info.cmdline().trim());
+        let tag = [b' ', b's', b'l', b'o', b't', b'=', slot];
+        let start = if n == 0 { 1 } else { 0 };
+        let tag = &tag[start..];
+        if n + tag.len() <= lumen_abi::MAX_CMDLINE {
+            info.cmdline[n..n + tag.len()].copy_from_slice(tag);
+            info.cmdline_len = (n + tag.len()) as u32;
+        }
     }
     let entry = image.entry;
     drop(kernel);

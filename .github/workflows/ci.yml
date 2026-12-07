@@ -5,8 +5,8 @@ on:
   pull_request:
 
 env:
-  USER_PKGS: -p lumen-app-calc -p lumen-app-text -p lumen-app-files -p lumen-app-settings -p lumen-app-taskmgr -p lumen-init -p lumen-fsd -p lumen-term -p lumen-sh -p lumen-virtio-blk -p lumen-ps2 -p lumen-user-selftest -p lumen-rt -p lumen-prism-service
-  HOST_PKGS: -p lumen-abi -p lumen-elf -p lumen-proto -p lumen-strata -p lumen-fat -p lumen-glass -p lumen-prism -p lumen-font -p lumen-shortcuts -p lumen-ui
+  USER_PKGS: -p lumen-app-calc -p lumen-app-text -p lumen-app-files -p lumen-app-settings -p lumen-app-taskmgr -p lumen-init -p lumen-fsd -p lumen-term -p lumen-sh -p lumen-virtio-blk -p lumen-ps2 -p lumen-user-selftest -p lumen-rt -p lumen-prism-service -p lumen-app-hello -p lumen-winrun -p lumen-bench
+  HOST_PKGS: -p lumen-abi -p lumen-elf -p lumen-proto -p lumen-strata -p lumen-fat -p lumen-glass -p lumen-prism -p lumen-font -p lumen-shortcuts -p lumen-ui -p lumen-lpk -p lumen-pe
 
 jobs:
   specs:
@@ -34,29 +34,43 @@ jobs:
       - name: clippy
         run: |
           set -e
-          Z=0000000000000000000000000000000000000000000000000000000000000000
-          cargo clippy --release --target x86_64-unknown-none $USER_PKGS -- -D warnings
+          K=1111111111111111111111111111111111111111111111111111111111111111
+          LUMEN_PUBKEY=$K cargo clippy --release --target x86_64-unknown-none $USER_PKGS -- -D warnings
           cargo clippy --all-targets -p xtask -p prism-hosted $HOST_PKGS -- -D warnings
           (cd kernel && cargo clippy --release -- -D warnings)
-          (cd boot/lumen-boot && LUMEN_KERNEL_SHA256=$Z LUMEN_INITFS_SHA256=$Z cargo clippy --release --target x86_64-unknown-uefi -- -D warnings)
+          (cd boot/lumen-boot && LUMEN_PUBKEY=$K cargo clippy --release --target x86_64-unknown-uefi -- -D warnings)
       - name: Host tests (ELF, ABI, protocols, FAT vs fatfs, Strata incl. crash torture, Prism WM/damage/goldens)
         run: cargo test $HOST_PKGS
       - name: Prism on the host (demo, animation frames, benchmark with the 1440p cursor-frame budget)
         run: cargo xtask prism
 
-  qemu:
-    name: QEMU system tests (Phase 1 boot/visual/tamper, Phase 2 drivers/fs/power cut, Phase 3 desktop)
+  fuzz:
+    name: Mutation fuzzing of untrusted-input parsers (ELF, FAT, Strata, lpk, IPC, PE)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install QEMU and OVMF
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+      - name: Toolchains for the compat corpus (clang + lld-link + llvm-dlltool, gcc -static)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm
+      - run: rustup toolchain install || rustup show
+      - run: cargo xtask fuzz 20000
+
+  qemu:
+    name: QEMU system tests (Phases 1-5) + benchmarks + distribution image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU, OVMF and the compat toolchains
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf clang lld llvm
       - name: Enable KVM for the runner user (falls back to TCG if unavailable)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
       - run: rustup toolchain install || rustup show
       - run: cargo xtask test
+      - name: Benchmarks (gated under KVM only; recorded under TCG)
+        run: cargo xtask bench
+      - name: Reproducible distribution image (assembled twice, boot-tested)
+        run: cargo xtask dist
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,3 +80,4 @@ jobs:
             target/lumen/*.png
             target/lumen/*.log
             target/lumen/*report.txt
+            target/lumen/dist/*.sha256

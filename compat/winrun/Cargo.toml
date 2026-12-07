@@ -1,0 +1,17 @@
+[package]
+name = "lumen-winrun"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Win32 console subset: PE32+ loader with kernel32 shims."
+
+[[bin]]
+name = "winrun"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-proto = { path = "../../lib/proto" }
+lumen-pe = { path = "../../lib/pe" }

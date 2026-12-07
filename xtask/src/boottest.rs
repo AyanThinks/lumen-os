@@ -133,6 +133,7 @@ pub fn run(a: &Artifacts) -> Result {
 
     checks.push(tamper_test(a, "kernel.elf", "kernel SHA-256 mismatch")?);
     checks.push(tamper_test(a, "initfs", "initfs SHA-256 mismatch")?);
+    checks.push(tamper_test(a, "manifest", "slot manifest rejected")?);
 
     let mut report = format!(
         "Lumen Phase 1 boot test (splash-only boot) — {} — accel {}\n\n",
@@ -153,7 +154,7 @@ pub fn run(a: &Artifacts) -> Result {
 /// Boot-chain negative test: flip one bit of `file`; the loader must refuse to boot.
 fn tamper_test(a: &Artifacts, file: &str, expect: &str) -> Result<Check> {
     let bad = stage_esp(a, &format!("esp-tampered-{}", file.replace('.', "-")), "test")?;
-    let path = bad.join("lumen").join(file);
+    let path = bad.join("lumen/slot-a").join(file);
     let mut k = std::fs::read(&path).map_err(|e| e.to_string())?;
     let mid = k.len() / 2;
     k[mid] ^= 0x01;

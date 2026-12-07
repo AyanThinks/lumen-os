@@ -16,11 +16,15 @@ It ships with no ads, no forced updates, and no telemetry by default.
 | 1: bootable kernel in QEMU | ✅ complete ([results](docs/09-roadmap.md#phase-1-results)) |
 | **2: drivers, filesystem, terminal** | ✅ **complete**. It's a capability microkernel with user-space drivers (virtio-blk with MSI-X, PS/2), the Strata CoW filesystem with snapshots, the ESP at `/boot`, a glass terminal and a shell. Crashed drivers are restarted, and data survives power cuts. [Results](docs/phases/phase-2.md#results). |
 | **3: compositor + glass renderer + WM** | ✅ **complete**. Prism display server with server-side Liquid Glass chrome, damage tracking and glass caches, PS/2 mouse, snapping, genie minimize and taskbar; the terminal is a client. CPU renderer only. [Results](docs/phases/phase-3.md#results). |
-| 4: desktop shell + core apps | next |
+| **4: desktop shell + core apps** | ✅ **complete**. Start (Controls Gallery), Control Center with edit mode, tray, notifications, clipboard history, Alt+Tab, screenshots, light/dark themes and Reduce Transparency, and the shortcut engine. Apps: Settings, Files, Text, Calculator, Task Manager, Terminal. [Results](docs/phases/phase-4.md#results). |
+| **5: packages, compat, updates** | ✅ **complete (scoped)**. Signed `.lpk` packages; signed A/B system updates with automatic rollback after 3 failed boots; static Linux ELF programs (glibc) via a Linux personality; Windows PE32+ console programs via a kernel32 subset. Wine is not included. [Results](docs/phases/phase-5.md#results). |
+| **6: hardening, perf, distribution** | ✅ **complete (scoped)**. Mutation fuzzing of every untrusted-input parser, in-OS benchmarks (which found a 37× IPC latency fix), a kernel ChaCha20 DRBG, and a reproducible bootable disk image. No ISO or installer yet; aarch64 not started. [Results](docs/phases/phase-6.md#results). |
 
-![Phase 3: the Prism desktop on Lumen in QEMU, captured by the automated test](docs/img/phase3-desktop-qemu.png)
+![Lumen in QEMU: Calculator launched from Start, captured by the Phase 4 test](docs/img/phase4-calculator.png)
 
-## Build, run, test (Phase 1)
+**Last full regression** (`cargo xtask test`, QEMU with TCG emulation on the build host): Phase 1 15/15 · Phase 2 40/40 · Phase 3 17/17 · Phase 4 16/16 · Phase 5 42/42 (130 system checks). Plus `cargo xtask fuzz 20000` (6 parsers, 0 failures), `cargo xtask dist` (reproducible image assembly, boot test passes), and the host test suites. GitHub CI is configured for all of these but **has not run yet**: that happens on the first push with Actions enabled.
+
+## Build, run, test
 
 Prerequisites: `rustup` (the pinned toolchain in `rust-toolchain.toml` installs itself), QEMU and OVMF.
 
@@ -39,9 +43,23 @@ cargo xtask run --headless  # same, no window
 ```bash
 cargo xtask prism           # host: Prism demo PNGs, animation frames, frame-time benchmark
 ```
+```bash
+cargo xtask test phase5     # one phase (phase1 … phase5); plain `cargo xtask test` runs all of them
+```
+```bash
+cargo xtask fuzz 20000      # mutation-fuzz ELF, FAT, Strata, .lpk, IPC and PE parsers
+```
+```bash
+cargo xtask bench           # IPC/spawn/boot numbers in QEMU + Prism frame benchmarks
+```
+```bash
+cargo xtask dist            # target/lumen/dist/lumen-0.6.0-x86_64.img: reproducible, boot-tested disk image
+```
+
+Phase 5 tests and the fuzzer need `clang`, `lld` and `llvm` (for the Windows PE corpus) and `gcc` (for the static Linux corpus).
 
 `cargo xtask test` writes its screenshots, logs and reports to `target/lumen/`. Host tests: `cargo test -p lumen-strata -p lumen-fat -p lumen-proto -p lumen-abi -p lumen-elf -p lumen-glass`. That includes the Strata crash torture suite; set `STRATA_TORTURE=20000` for the long soak.
-For real hardware (untested so far), copy `target/lumen/esp/*` to a FAT32 USB stick and boot it with Secure Boot **disabled**. The loader isn't signed until Phase 6.
+For real hardware (untested so far), write `target/lumen/dist/lumen-0.6.0-x86_64.img` to a USB stick and boot it with Secure Boot **disabled**. The loader verifies Ed25519-signed slot manifests with a development key, but it is not itself signed for Secure Boot.
 
 ## Repository docs
 

@@ -106,6 +106,7 @@ x86_64 first (QEMU q35 + OVMF, then real hardware). aarch64 (QEMU virt, then a S
 3. **Windows apps:** **Wine** (LGPL, unmodified upstream + patches upstreamed) running on the Linux personality, with **DXVK/VKD3D-Proton** for DirectX → Vulkan. `.exe` files open in a per-app sandboxed "bottle". The Store can ship curated configs. This is the realistic path; a from-scratch Win32 implementation isn't.
    - **Limitation, stated up front:** kernel-mode anti-cheat games and drivers won't work. Some DRM won't either.
 - **Risk:** the Linux personality is large (Phase 5). Its fidelity is measured by a test corpus (LTP subset + top-200 Flatpak-class apps + top-100 Proton-rated games).
+- *Phase 5 status:* **deviation, documented.** The Linux personality v0 is an **in-kernel** shim (`kernel/src/syscall/linux.rs`, about 25 syscalls, static binaries, stdio only), not a user-space server. Moving it out needs syscall-forwarding IPC with register access, planned after Phase 6. Windows support today is `winrun`, a user-space PE32+ loader with a kernel32 console subset. It is **not Wine**. Wine stays the plan once the personality can run it. Both corpora run in CI (`docs/phases/phase-5.md`).
 
 ## ADR-010 Security model (summary; detail in docs/07)
 Capabilities everywhere. Apps get *no* ambient authority, only handles granted by manifest + user consent through **portals** (file picker returns a file capability, not a path). Admin = a time-limited capability grant through the Gate prompt on a secure desktop. There's no global root for apps.
@@ -117,6 +118,10 @@ Local accounts by default (cloud sign-in optional, never nagged). The disk key i
 - **System image:** read-only, verified (Merkle tree, root hash signed), with **A/B slots** on Strata subvolumes. An update writes slot B in the background (low I/O priority), verifies it, and marks it *pending*. The next reboot, **at the time the user chose**, boots B. If B fails health checks 3×, the loader falls back to A automatically. Settings and the boot menu have "Roll back". There are no forced reboots, ever. Security updates show a notification the user can dismiss indefinitely, plus an optional "install at next restart".
 - **Apps:** `.lpk` = content-addressed, signed, sandboxed bundles (manifest declares capabilities). Atomic install via reflinked trees and deduplicated chunks. Delta updates. Sources: the official Store (optional), and any user-added repo.
 - `pkgd` provides a CLI (`lpk install/remove/rollback`) and a GUI Store.
+- *Phase 5 status:*
+  - Implemented: A/B slots on the ESP (preallocated files, `boot.cfg` attempt counter, loader-side Ed25519 verification of slot manifests), init health confirmation, and automatic rollback after 3 attempts, all tested with a deliberately broken update.
+  - Apps: signed `.lpk` packages with staging + atomic rename, plus `pkg rollback`. The CLI lives in the shell (`pkg`, `update`). There is no separate `pkgd` service and no Store GUI yet.
+  - Slots are files on the ESP, not Strata subvolumes. There's no Merkle-verified read-only system image yet: the initfs is verified as a whole by SHA-256.
 
 ## ADR-013 Local-first AI (optional)
 Off by default and installed as a separate package. Smart search (semantic file/settings search via a small on-device embedding model) and an assistant (on-device LLM via a vendor-neutral inference service using GPU/NPU). Strictly opt-in for any cloud model, with per-request disclosure. It has no access to files beyond the search index without per-session consent.

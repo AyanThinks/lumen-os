@@ -1,0 +1,15 @@
+[package]
+name = "lumen-app-hello"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+
+[[bin]]
+name = "hello"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+lumen-rt = { path = "../../lib/rt" }
+lumen-ui = { path = "../../lib/ui" }

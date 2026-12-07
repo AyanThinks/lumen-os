@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use lumen_fat::{FatFs, ReadAt};
+use lumen_fat::{FatFs, ReadAt, WriteAt};
 use lumen_proto::fs::{self as p, Entry};
 use lumen_proto::{R, W, blk};
 use lumen_rt::{
@@ -101,19 +101,32 @@ impl Conn {
 
 type Shared = Rc<RefCell<Conn>>;
 
-/// Strata view of a disk (4 KiB blocks = 8 sectors).
-struct StrataDev(Shared);
+/// Strata view of a disk or of one partition (4 KiB blocks = 8 sectors from `base`).
+struct StrataDev(Shared, u64, u64);
+
+impl StrataDev {
+    fn whole(d: Shared) -> StrataDev {
+        let n = d.borrow().sectors;
+        StrataDev(d, 0, n)
+    }
+}
 
 impl BlockDevice for StrataDev {
     fn block_count(&self) -> u64 {
-        self.0.borrow().sectors / 8
+        self.2 / 8
     }
     fn read(&mut self, block: u64, buf: &mut lumen_strata::Block) -> Result<(), ()> {
-        self.0.borrow_mut().rw(false, block * 8, buf)
+        if block >= self.2 / 8 {
+            return Err(());
+        }
+        self.0.borrow_mut().rw(false, self.1 + block * 8, buf)
     }
     fn write(&mut self, block: u64, buf: &lumen_strata::Block) -> Result<(), ()> {
+        if block >= self.2 / 8 {
+            return Err(());
+        }
         let mut b = *buf;
-        self.0.borrow_mut().rw(true, block * 8, &mut b)
+        self.0.borrow_mut().rw(true, self.1 + block * 8, &mut b)
     }
     fn flush(&mut self) -> Result<(), ()> {
         self.0.borrow_mut().flush()
@@ -135,9 +148,25 @@ impl ReadAt for FatDev {
     }
 }
 
+/// Read-modify-write of whole sectors (the request handler flushes once afterwards).
+impl WriteAt for FatDev {
+    fn write_at(&mut self, off: u64, buf: &[u8]) -> Result<(), ()> {
+        let start = off / 512 * 512;
+        let end = (off + buf.len() as u64).div_ceil(512) * 512;
+        let mut tmp = alloc::vec![0u8; (end - start) as usize];
+        let mut c = self.0.borrow_mut();
+        c.rw(false, start / 512, &mut tmp)?;
+        let o = (off - start) as usize;
+        tmp[o..o + buf.len()].copy_from_slice(buf);
+        c.rw(true, start / 512, &mut tmp)
+    }
+}
+
 struct Server {
     disks: Vec<Shared>,
     strata: Option<(usize, Fs<StrataDev>)>,
+    /// (start sector, sectors) of the Strata volume on its disk; (0, 0) = whole disk.
+    strata_part: (u64, u64),
     fat: Option<(usize, FatFs<FatDev>)>,
     ctl: Channel,
 }
@@ -182,8 +211,25 @@ impl Server {
             if d.borrow_mut().rw(false, 0, &mut sb).is_err() {
                 continue;
             }
-            if self.strata.is_none() && (&sb[0..8] == b"STRATA01" || &sb[4096..4104] == b"STRATA01") {
-                match Fs::mount(StrataDev(d.clone())) {
+            // Strata on the whole disk, or inside an MBR/GPT partition (the distribution image).
+            let mut cands: Vec<(u64, u64)> = Vec::new();
+            if &sb[0..8] == b"STRATA01" || &sb[4096..4104] == b"STRATA01" {
+                let n = d.borrow().sectors;
+                cands.push((0, n));
+            } else {
+                for part in lumen_fat::partitions(&mut FatDev(d.clone())).unwrap_or_default() {
+                    let mut pb = alloc::vec![0u8; 8192];
+                    if d.borrow_mut().rw(false, part.start_lba, &mut pb).is_ok()
+                        && (&pb[0..8] == b"STRATA01" || &pb[4096..4104] == b"STRATA01")
+                    {
+                        cands.push((part.start_lba, part.sectors));
+                    }
+                }
+            }
+            if self.strata.is_none()
+                && let Some(&(base, len)) = cands.first()
+            {
+                match Fs::mount(StrataDev(d.clone(), base, len)) {
                     Ok(fs) => {
                         let st = fs.statfs();
                         println!(
@@ -195,10 +241,13 @@ impl Server {
                             st.snapshots
                         );
                         self.strata = Some((i, fs));
+                        self.strata_part = (base, len);
                     }
                     Err(e) => println!("fsd: disk {}: Strata mount failed: {}", i, serr(e)),
                 }
-                continue;
+                if cands[0].0 == 0 {
+                    continue; // whole-disk Strata: no partition table to look at
+                }
             }
             if self.fat.is_none() {
                 let parts = lumen_fat::partitions(&mut FatDev(d.clone())).unwrap_or_default();
@@ -255,7 +304,13 @@ impl Server {
             }
         }
         if recovered && let Some((i, _)) = self.strata.take() {
-            match Fs::mount(StrataDev(self.disks[i].clone())) {
+            let (base, len) = self.strata_part;
+            let dev = if len == 0 {
+                StrataDev::whole(self.disks[i].clone())
+            } else {
+                StrataDev(self.disks[i].clone(), base, len)
+            };
+            match Fs::mount(dev) {
                 Ok(fs) => {
                     println!("fsd: remounted Strata (generation {})", fs.statfs().generation);
                     self.strata = Some((i, fs));
@@ -287,7 +342,8 @@ impl Server {
             },
         };
         if let Some(bp) = boot_path(&path) {
-            let Some((_, fat)) = self.fat.as_mut() else { return p::err("no boot volume") };
+            let Some((disk, fat)) = self.fat.as_mut() else { return p::err("no boot volume") };
+            let disk = self.disks.get(*disk).cloned();
             return match op {
                 p::STAT => match fat.stat(bp) {
                     Ok((d, size)) => W::new(p::OK).u8(d as u8).u64(size as u64).u64(0).done(),
@@ -308,7 +364,21 @@ impl Server {
                         Err(e) => p::err(&ferr(e)),
                     }
                 }
-                _ => p::err("read-only file system (/boot)"),
+                // Only in-place overwrites of existing bytes (A/B slot files and boot.cfg are
+                // preallocated); creating, growing or deleting files on /boot is not supported.
+                p::WRITE => {
+                    let off = r.u64().unwrap_or(0);
+                    let data = r.bytes().unwrap_or(&[]);
+                    let res = fat.write_in_place(bp, off, data);
+                    let flushed = disk.is_none_or(|d| d.borrow_mut().flush().is_ok());
+                    match res {
+                        Ok(()) if flushed => W::new(p::OK).done(),
+                        Ok(()) => p::err("flush failed"),
+                        Err(lumen_fat::Error::Io) => p::err("I/O error (is /boot read-only?)"),
+                        Err(e) => p::err(&ferr(e)),
+                    }
+                }
+                _ => p::err("/boot supports in-place writes only"),
             };
         }
         let has_boot = self.fat.is_some();
@@ -442,7 +512,7 @@ fn main(mut s: Startup) -> i64 {
             disks.push(Rc::new(RefCell::new(c)));
         }
     }
-    let mut srv = Server { disks, strata: None, fat: None, ctl };
+    let mut srv = Server { disks, strata: None, strata_part: (0, 0), fat: None, ctl };
     srv.mount_all();
     let mut clients: Vec<Channel> = Vec::new();
     loop {

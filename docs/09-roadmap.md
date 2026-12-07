@@ -9,8 +9,8 @@ Every phase ends with runnable, tested artifacts. Each phase states **implemente
 | **2** | Drivers, FS, basic terminal | ✅ [Results](phases/phase-2.md#results). virtio-blk and PS/2 in user space; Strata v0 passes the crash suite; FAT (read-only) at /boot; glass terminal and shell. NVMe, xHCI, virtio-net and FAT writing were deferred, as planned in the phase doc. | done |
 | **3** | Prism + Liquid Glass + WM, demo scene | ✅ [Results](phases/phase-3.md#results). CPU reference renderer, both hosted and in the OS. The GPU backend was deferred with its rationale documented, so the GPU budget is not measured. | done |
 | **4** | Desktop shell + core apps | ✅ [Results](phases/phase-4.md#results): Start/Gallery, Control Center with edit mode, tray, shortcut engine, notifications, clipboard history, screenshots, and the Settings, Files, Terminal, Text, Calculator and Task Manager apps. App pointer input was deferred. | done |
-| **5** | Packages, Windows compat, updates | lpk + pkgd. Linux ABI subset runs a corpus. Wine runs a defined 20-app list. A/B update with forced-failure rollback test. | very large |
-| **6** | Hardening, perf, installer, ISO | IPC/boot/frame benchmarks gated in CI. Fuzzing. Installer. Reproducible ISO. aarch64 bring-up. | large |
+| **5** | Packages, Windows compat, updates | ✅/⚠️ [Results](phases/phase-5.md#results): signed `.lpk` packages (install, rollback, launch), A/B updates with a forced-failure rollback test, a Linux ABI subset (static glibc corpus), and a Win32 console subset (PE corpus). **Not met:** Wine with 20 apps, which needs a full Linux personality. | done (scoped) |
+| **6** | Hardening, perf, installer, ISO | ✅/⚠️ [Results](phases/phase-6.md#results): fuzzing in CI (6 targets), benchmarks (gated under KVM; the benchmark found a 37× IPC latency fix), kernel DRBG, and a reproducible bootable disk image. **Deferred:** ISO/El Torito, the interactive installer, aarch64. | done (scoped) |
 
 ## Phase 1 plan (as approved)
 

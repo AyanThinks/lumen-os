@@ -43,7 +43,26 @@ pub struct Thread {
     frame: *mut TrapFrame,
     kstack_top: u64,
     process: Option<Arc<Process>>,
+    /// x87/SSE register state (FXSAVE image), swapped on every context switch.
+    fpu: alloc::boxed::Box<FpuArea>,
+    /// FS segment base (user TLS: the Linux personality's `arch_prctl(ARCH_SET_FS)`).
+    pub fs_base: u64,
 }
+
+#[repr(C, align(16))]
+pub struct FpuArea([u8; 512]);
+
+impl FpuArea {
+    /// Default state: x87 control word 0x037F and MXCSR 0x1F80 (all exceptions masked).
+    fn new() -> alloc::boxed::Box<FpuArea> {
+        let mut a = alloc::boxed::Box::new(FpuArea([0; 512]));
+        a.0[0..2].copy_from_slice(&0x037Fu16.to_le_bytes());
+        a.0[24..28].copy_from_slice(&0x1F80u32.to_le_bytes());
+        a
+    }
+}
+
+const IA32_FS_BASE: u32 = 0xC000_0100;
 
 // SAFETY: frame pointers are only dereferenced under the scheduler lock / in trap context.
 unsafe impl Send for Thread {}
@@ -53,6 +72,12 @@ struct Scheduler {
     current: usize,
     slice_left: u64,
     switches: u64,
+    /// The thread most recently woken by IPC: run it next when the current thread blocks
+    /// (direct handoff for call/reply instead of waiting behind every runnable thread).
+    handoff: Option<usize>,
+    /// Tick at which the current chain of handoffs started; a chain may last one slice, then
+    /// round-robin resumes so a ping-ponging pair cannot starve other runnable threads.
+    chain_start: u64,
 }
 
 static SCHED: IrqLock<Option<Scheduler>> = IrqLock::new(None);
@@ -69,9 +94,17 @@ pub fn init() {
         frame: core::ptr::null_mut(),
         kstack_top: 0,
         process: None,
+        fpu: FpuArea::new(),
+        fs_base: 0,
     };
-    *SCHED.lock() =
-        Some(Scheduler { threads: alloc::vec![Some(main)], current: 0, slice_left: SLICE_TICKS, switches: 0 });
+    *SCHED.lock() = Some(Scheduler {
+        threads: alloc::vec![Some(main)],
+        current: 0,
+        slice_left: SLICE_TICKS,
+        switches: 0,
+        handoff: None,
+        chain_start: 0,
+    });
 }
 
 fn push_frame(kstack_top: u64, frame: TrapFrame) -> *mut TrapFrame {
@@ -125,7 +158,16 @@ pub fn spawn_kernel(name: &str, f: fn(usize), arg: usize) -> u32 {
             ..Default::default()
         },
     );
-    add(Thread { id: 0, name: name.into(), state: State::Ready, frame, kstack_top: top, process: None })
+    add(Thread {
+        id: 0,
+        name: name.into(),
+        state: State::Ready,
+        frame,
+        kstack_top: top,
+        process: None,
+        fpu: FpuArea::new(),
+        fs_base: 0,
+    })
 }
 
 /// Start a ring-3 thread in `p`.
@@ -144,7 +186,16 @@ pub fn spawn_user(p: Arc<Process>, entry: u64, rsp: u64, arg0: u64, arg1: u64) -
             ..Default::default()
         },
     );
-    Some(add(Thread { id: 0, name: p.name.clone(), state: State::Ready, frame, kstack_top: top, process: Some(p) }))
+    Some(add(Thread {
+        id: 0,
+        name: p.name.clone(),
+        state: State::Ready,
+        frame,
+        kstack_top: top,
+        process: Some(p),
+        fpu: FpuArea::new(),
+        fs_base: 0,
+    }))
 }
 
 /// Work to do after the scheduler lock is released.
@@ -171,16 +222,40 @@ fn switch(s: &mut Scheduler, frame: *mut TrapFrame, reaped: &mut Reaped) -> *mut
     }
     s.slice_left = SLICE_TICKS;
     let n = s.threads.len();
-    let next = (1..=n)
-        .map(|k| (prev + k) % n)
-        .find(|&i| s.threads[i].as_ref().is_some_and(|t| t.state == State::Ready))
-        .expect("no runnable thread (the kernel idle thread never blocks)");
+    let prev_blocked = s.threads[prev].as_ref().is_some_and(|t| t.state != State::Ready);
+    let hint = s.handoff.take().filter(|&h| {
+        prev_blocked
+            && h != prev
+            && h != 0
+            && s.threads.get(h).and_then(|t| t.as_ref()).is_some_and(|t| t.state == State::Ready)
+    });
+    let now = TICKS.load(Ordering::Relaxed);
+    let hint = hint.filter(|_| now.saturating_sub(s.chain_start) < SLICE_TICKS);
+    if hint.is_none() {
+        s.chain_start = now;
+    }
+    let next = hint.unwrap_or_else(|| {
+        (1..=n)
+            .map(|k| (prev + k) % n)
+            .find(|&i| s.threads[i].as_ref().is_some_and(|t| t.state == State::Ready))
+            .expect("no runnable thread (the kernel idle thread never blocks)")
+    });
     let result = if next == prev {
         frame
     } else {
+        if let Some(t) = s.threads[prev].as_mut() {
+            // SAFETY: a 512-byte, 16-aligned save area owned by the outgoing thread.
+            unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) t.fpu.0.as_mut_ptr(), options(nostack)) };
+            t.fs_base = cpu::rdmsr(IA32_FS_BASE);
+        }
         s.current = next;
         s.switches += 1;
         let t = s.threads[next].as_ref().unwrap();
+        // SAFETY: restores a state image written by fxsave64 (or the valid default above).
+        unsafe {
+            core::arch::asm!("fxrstor64 [{}]", in(reg) t.fpu.0.as_ptr(), options(nostack));
+            cpu::wrmsr(IA32_FS_BASE, t.fs_base);
+        }
         let cr3 = t.process.as_ref().map_or_else(paging::kernel_pml4, |p| p.cr3);
         if cpu::cr3() & !0xFFF != cr3 {
             // SAFETY: every address space shares the kernel half, so the running code stays mapped.
@@ -256,11 +331,26 @@ pub fn block_current(frame: *mut TrapFrame, deadline: u64) -> *mut TrapFrame {
 
 pub fn wake(tid: u32) {
     let mut g = SCHED.lock();
-    if let Some(Some(t)) = g.as_mut().and_then(|s| s.threads.get_mut(tid as usize))
+    let Some(s) = g.as_mut() else { return };
+    if let Some(Some(t)) = s.threads.get_mut(tid as usize)
         && matches!(t.state, State::Blocked { .. })
     {
         t.state = State::Ready;
+        s.handoff = Some(tid as usize);
     }
+}
+
+/// Set the current thread's FS base (Linux `arch_prctl(ARCH_SET_FS)`).
+pub fn set_fs_base(v: u64) {
+    let mut g = SCHED.lock();
+    if let Some(s) = g.as_mut() {
+        let cur = s.current;
+        if let Some(t) = s.threads[cur].as_mut() {
+            t.fs_base = v;
+        }
+    }
+    // SAFETY: writing FS_BASE affects only user-mode FS-relative accesses of this thread.
+    unsafe { cpu::wrmsr(IA32_FS_BASE, v) };
 }
 
 /// Terminate the current thread (exit syscall or fatal user exception) and switch away.

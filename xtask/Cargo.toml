@@ -11,3 +11,8 @@ sha2 = "0.11"
 png = "0.18"
 serde_json = "1"
 lumen-strata = { path = "../lib/strata" }
+lumen-lpk = { path = "../lib/lpk" }
+lumen-fat = { path = "../lib/fat" }
+lumen-elf = { path = "../lib/elf" }
+lumen-pe = { path = "../lib/pe" }
+lumen-proto = { path = "../lib/proto" }

@@ -289,6 +289,7 @@ pub mod init {
     pub const RECONNECT_DISK: u8 = 4; // u32 disk index → OK + handle (new driver channel)
     pub const SELFTEST: u8 = 5; // → OK string
     pub const LAUNCH: u8 = 6; // prism → init: str program, str arg (no reply)
+    pub const SPAWN: u8 = 7; // sh → init: str kind (win|linux), str path, str cmdline + handle: output channel
     pub const OK: u8 = 0;
     pub const ERR: u8 = 1;
 }

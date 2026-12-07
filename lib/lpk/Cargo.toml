@@ -1,0 +1,15 @@
+[package]
+name = "lumen-lpk"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "Signed package and update container (.lpk): ustar + manifest + Ed25519 (no_std + alloc)."
+
+[dependencies]
+ed25519-compact = { version = "2", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+
+[features]
+default = []
+# Signing (key generation needs randomness; host tools only).
+sign = []

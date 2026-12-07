@@ -54,9 +54,13 @@ fn is_prompt(l: &str) -> bool {
 
 impl Session {
     pub(crate) fn boot(name: &str, esp: &Path, disk: &Path) -> Result<Session> {
+        Session::boot_with(name, esp, Some(disk))
+    }
+
+    pub(crate) fn boot_with(name: &str, esp: &Path, disk: Option<&Path>) -> Result<Session> {
         let monitor = out_dir().join(format!("monitor-{name}.sock"));
         let _ = std::fs::remove_file(&monitor);
-        let mut cmd = qemu_base(esp, Some(disk))?;
+        let mut cmd = qemu_base(esp, disk)?;
         cmd.args(["-display", "none", "-serial", "stdio"])
             .arg("-monitor")
             .arg(format!("unix:{},server,nowait", monitor.display()))
@@ -104,7 +108,11 @@ impl Session {
     }
 
     pub(crate) fn wait_prompt(&mut self, secs: u64) -> Result {
-        self.wait_for("shell prompt", secs, is_prompt).map(|_| ())
+        let r = self.wait_for("shell prompt", secs, is_prompt).map(|_| ());
+        if r.is_err() {
+            self.save_log(); // keep the evidence when a boot fails
+        }
+        r
     }
 
     /// Type a command on the serial console; return the terminal's output lines (without prefix).
@@ -304,7 +312,9 @@ pub fn run(a: &Artifacts) -> Result {
         let o = s.cmd("snap delete before", 60);
         r.expect(&o, "snapshot delete", &["delete ok"]);
         let o = s.cmd("ls /boot/lumen", 60);
-        r.expect(&o, "list the ESP via FAT driver", &["kernel.elf", "initfs", "cmdline"]);
+        r.expect(&o, "list the ESP via FAT driver", &["slot-a/", "boot.cfg", "cmdline"]);
+        let o = s.cmd("ls /boot/lumen/slot-a", 60);
+        r.expect(&o, "the active A/B slot on the ESP", &["kernel.elf", "initfs", "manifest.sig"]);
         let o = s.cmd("cat /boot/lumen/cmdline", 60);
         r.expect(&o, "read a file from the ESP", &["test"]);
         let o = s.cmd("ps", 60);

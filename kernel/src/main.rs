@@ -19,6 +19,7 @@ mod gfx;
 mod initfs;
 mod mm;
 mod object;
+mod rng;
 mod sched;
 mod serial;
 mod sync;
@@ -197,6 +198,11 @@ fn kmain(bi: &BootInfo) -> ! {
     let now = arch::rtc::read_unix();
     syscall::BOOT_UNIX.store(now.saturating_sub(TICKS.load(Ordering::Relaxed) / 1000), Ordering::Relaxed);
     kprintln!("kernel: rtc {} (unix seconds, UTC)", now);
+    let hw = rng::init();
+    kprintln!(
+        "kernel: entropy: ChaCha20 DRBG seeded ({})",
+        if hw { "RDRAND + TSC" } else { "TSC jitter only: no RDRAND" }
+    );
     step(6);
 
     // Preemption self-test: two CPU-bound kernel threads that never yield.

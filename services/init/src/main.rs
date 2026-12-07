@@ -167,6 +167,8 @@ struct Disk {
 struct Init {
     tar: &'static [u8],
     root: Root,
+    /// init's own file-server channel (installed apps, boot health).
+    fs: Option<Channel>,
 }
 
 impl Init {
@@ -175,6 +177,46 @@ impl Init {
         let v = Vmo::create(data.len().max(1) as u64).map_err(|e| format!("{e}"))?;
         v.write(0, data).map_err(|e| format!("{e}"))?;
         Ok(v)
+    }
+
+    fn fs_read(&self, path: &str) -> Result<Vec<u8>, String> {
+        use lumen_proto::fs as p;
+        let fs = self.fs.as_ref().ok_or("no file server")?;
+        let call = |req: Vec<u8>| -> Result<Vec<u8>, String> {
+            let m = fs.call(&req, Vec::new()).map_err(|e| format!("{e}"))?;
+            p::result(&m.data)?;
+            Ok(m.data)
+        };
+        let st = call(W::new(p::STAT).str(path).done())?;
+        let mut r = p::result(&st)?;
+        let _dir = r.u8();
+        let size = r.u64().unwrap_or(0);
+        let mut out = Vec::new();
+        while (out.len() as u64) < size {
+            let d = call(W::new(p::READ).str(path).u64(out.len() as u64).u32(60_000).done())?;
+            let mut r = p::result(&d)?;
+            let chunk = r.bytes().unwrap_or(&[]);
+            if chunk.is_empty() {
+                break;
+            }
+            out.extend_from_slice(chunk);
+        }
+        Ok(out)
+    }
+
+    /// Spawn an installed app from `/apps/<name>` (its ELF was signature-checked at install).
+    fn spawn_installed(&self, name: &str, handles: Vec<Handle>) -> Result<Process, String> {
+        let manifest = self.fs_read(&format!("/apps/{name}/manifest")).map_err(|_| String::from("not an app"))?;
+        let text = core::str::from_utf8(&manifest).map_err(|_| String::from("bad manifest"))?;
+        let program = text
+            .lines()
+            .find_map(|l| l.strip_prefix("program="))
+            .filter(|p| !p.contains("..") && !p.starts_with('/'))
+            .ok_or("manifest names no program")?;
+        let elf = self.fs_read(&format!("/apps/{name}/{program}"))?;
+        let v = Vmo::create(elf.len().max(1) as u64).map_err(|e| format!("{e}"))?;
+        v.write(0, &elf).map_err(|e| format!("{e}"))?;
+        Process::spawn(name, &v, handles, 0).map_err(|e| format!("spawn {name}: {e}"))
     }
 
     fn spawn(&self, name: &str, path: &str, handles: Vec<Handle>, arg: u64) -> Result<Process, String> {
@@ -229,11 +271,15 @@ fn main(mut s: Startup) -> i64 {
     let root = Root(s.take(0));
     let initfs = Vmo(s.take(1));
     let Ok(map) = initfs.map(false) else { return 1 };
-    let init = Init { tar: map.leak(), root };
+    let mut init = Init { tar: map.leak(), root, fs: None };
     let test = lumen_rt::cmdline_has("test");
     println!("init: started (pid 1), initfs {} KiB", init.tar.len() / 1024);
+    if let Some(rel) = tar_find(init.tar, "etc/release") {
+        println!("init: release {}", core::str::from_utf8(rel).unwrap_or("?").trim());
+    }
 
-    if !selftest(&init) && test {
+    let selftest_ok = selftest(&init);
+    if !selftest_ok && test {
         init.root.exit_qemu(false);
     }
 
@@ -279,6 +325,12 @@ fn main(mut s: Startup) -> i64 {
     let ndisks = disk_channels.len() as u64;
     fsd_handles.extend(disk_channels);
     let _fsd = init.spawn("fsd", "bin/fsd", fsd_handles, ndisks).map_err(|e| println!("init: {}", e));
+    if let Ok((mine, theirs)) = Channel::create()
+        && fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![theirs.0]).is_ok()
+    {
+        init.fs = Some(mine);
+    }
+    let init = init;
 
     // ── input, display server, terminal, shell ──
     let (input_drv, input_prism) = Channel::create().unwrap();
@@ -330,6 +382,11 @@ fn main(mut s: Startup) -> i64 {
         Err(e) => println!("init: sh: {}", e),
     }
     println!("init: system up ({} disk(s)); supervising", disks.len());
+    let healthy = selftest_ok && prism.is_ok() && init.fs_read("/etc/hostname").is_ok();
+    confirm_boot(&init, healthy);
+    if lumen_rt::cmdline_has("bench") {
+        run_benchmarks(&init);
+    }
     // Apps launched on Prism's behalf: (process, channels init keeps open for them).
     let mut apps: Vec<(Process, Vec<Channel>)> = Vec::new();
     let mut extra_sh: Vec<Channel> = Vec::new();
@@ -366,7 +423,13 @@ fn main(mut s: Startup) -> i64 {
                 let c = sh_ctl.as_ref().unwrap();
                 match c.try_recv() {
                     Ok(m) => {
-                        let reply = handle_ctl(&init, &m.data, &mut disks);
+                        let reply = if m.data.first() == Some(&ctl::LAUNCH) {
+                            sh_launch(&init, &prism_ctl, &fsd_ctl, &m.data, &mut apps, &mut extra_sh)
+                        } else if m.data.first() == Some(&ctl::SPAWN) {
+                            sh_spawn(&init, &fsd_ctl, m, &mut apps)
+                        } else {
+                            handle_ctl(&init, &m.data, &mut disks)
+                        };
                         let _ = c.send(&reply, Vec::new());
                     }
                     Err(_) => {
@@ -408,7 +471,16 @@ fn main(mut s: Startup) -> i64 {
                 let k = usize::MAX - 16 - x;
                 match extra_sh[k].try_recv() {
                     Ok(m) => {
-                        let reply = handle_ctl(&init, &m.data, &mut disks);
+                        let reply = if m.data.first() == Some(&ctl::LAUNCH) {
+                            let mut more = Vec::new();
+                            let r = sh_launch(&init, &prism_ctl, &fsd_ctl, &m.data, &mut apps, &mut more);
+                            extra_sh.extend(more);
+                            r
+                        } else if m.data.first() == Some(&ctl::SPAWN) {
+                            sh_spawn(&init, &fsd_ctl, m, &mut apps)
+                        } else {
+                            handle_ctl(&init, &m.data, &mut disks)
+                        };
                         let _ = extra_sh[k].send(&reply, Vec::new());
                     }
                     Err(_) => {
@@ -436,6 +508,71 @@ fn main(mut s: Startup) -> i64 {
     }
 }
 
+/// A/B updates: if this boot is the trial of a pending slot and the system is healthy, make it
+/// the active slot (ADR-012). The loader counts attempts; an unconfirmed slot is rolled back.
+fn confirm_boot(init: &Init, healthy: bool) {
+    let info = lumen_rt::sys_info();
+    let cmd = core::str::from_utf8(&info.cmdline[..info.cmdline_len as usize]).unwrap_or("");
+    let Some(slot) = cmd.split_whitespace().find_map(|t| t.strip_prefix("slot=")) else { return };
+    let Ok(cfg) = init.fs_read("/boot/lumen/boot.cfg") else {
+        println!("init: running slot {} (no boot.cfg)", slot);
+        return;
+    };
+    let text = String::from_utf8_lossy(&cfg).into_owned();
+    let get = |k: &str| text.lines().find_map(|l| l.trim().strip_prefix(k)).map(String::from).unwrap_or_default();
+    let (active, pending, tries) = (get("active="), get("pending="), get("tries="));
+    if pending != slot {
+        println!("init: running slot {} (active {})", slot, active);
+        return;
+    }
+    if !healthy {
+        println!("init: trial of slot {} is NOT healthy; not confirming (attempt {})", slot, tries);
+        return;
+    }
+    let mut new = format!("active={slot}\npending=none\ntries=0\n").into_bytes();
+    new.resize(511, b' ');
+    new.push(b'\n');
+    let Some(fs) = init.fs.as_ref() else { return };
+    let req = W::new(lumen_proto::fs::WRITE).str("/boot/lumen/boot.cfg").u64(0).bytes(&new).done();
+    match fs.call(&req, Vec::new()).map(|m| lumen_proto::fs::result(&m.data).map(|_| ())) {
+        Ok(Ok(())) => println!("init: slot {} healthy after trial {}: confirmed as the active slot", slot, tries),
+        Ok(Err(e)) => println!("init: cannot confirm slot {}: {}", slot, e),
+        Err(e) => println!("init: cannot confirm slot {}: {}", slot, e),
+    }
+}
+
+/// `bench` on the command line: IPC round trips (client + echo server) and spawn+exit timing.
+fn run_benchmarks(init: &Init) {
+    let Ok((a, b)) = Channel::create() else { return };
+    let echo = init.spawn("bench-echo", "bin/bench", alloc::vec![b.0], 1);
+    match init.spawn("bench-ipc", "bin/bench", alloc::vec![a.0], 0) {
+        Ok(p) => {
+            let _ = p.wait_exit(deadline_after(600_000));
+        }
+        Err(e) => println!("init: bench: {}", e),
+    }
+    if let Ok(e) = echo {
+        let _ = e.kill();
+    }
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        let t0 = lumen_rt::clock_ms();
+        if let Ok(p) = init.spawn("bench-spawn", "bin/bench", Vec::new(), 2) {
+            let _ = p.wait_exit(deadline_after(10_000));
+            times.push(lumen_rt::clock_ms() - t0);
+        }
+    }
+    times.sort_unstable();
+    if !times.is_empty() {
+        println!(
+            "init: bench: spawn+exit n={} p50={} ms max={} ms (includes copying the ELF out of the initfs)",
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() - 1]
+        );
+    }
+}
+
 /// Programs Prism may ask for (anything else is refused).
 const APPS: [&str; 5] = ["calc", "text", "files", "settings", "taskmgr"];
 
@@ -458,15 +595,83 @@ fn launch(init: &Init, prism_ctl: &Channel, fsd_ctl: &Channel, prog: &str, arg: 
         core::mem::forget(sh);
         return Ok((term, Vec::new(), Some(ctl_init)));
     }
-    if !APPS.contains(&prog) {
-        return Err(String::from("not an app"));
-    }
     let (fs_client, fs_server) = Channel::create().map_err(err)?;
     fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![fs_server.0]).map_err(err)?;
     let (args_init, args_app) = Channel::create().map_err(err)?;
     args_init.send(&W::default().str(arg).done(), Vec::new()).map_err(err)?;
-    let p = init.spawn(prog, &format!("bin/{prog}"), alloc::vec![disp_client.0, fs_client.0, args_app.0], 0)?;
+    let handles = alloc::vec![disp_client.0, fs_client.0, args_app.0];
+    let p = if APPS.contains(&prog) {
+        init.spawn(prog, &format!("bin/{prog}"), handles, 0)?
+    } else if !prog.is_empty() && prog.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        init.spawn_installed(prog, handles)?
+    } else {
+        return Err(String::from("not an app"));
+    };
     Ok((p, alloc::vec![args_init], None))
+}
+
+/// `win` / `linux` from a shell: run a foreign binary with only an output channel (and, for the
+/// Windows loader, a file-server channel).
+fn sh_spawn(init: &Init, fsd_ctl: &Channel, m: lumen_rt::Message, apps: &mut Vec<(Process, Vec<Channel>)>) -> Vec<u8> {
+    let mut r = R::new(&m.data);
+    let _ = r.u8();
+    let (kind, path, cmdline) =
+        (r.string().unwrap_or_default(), r.string().unwrap_or_default(), r.string().unwrap_or_default());
+    let Some(out) = m.handles.into_iter().next() else { return W::new(ctl::ERR).str("no output channel").done() };
+    let res = (|| -> Result<Process, String> {
+        let err = |e: lumen_rt::Error| format!("{e}");
+        match kind.as_str() {
+            "win" => {
+                let (fs_client, fs_server) = Channel::create().map_err(err)?;
+                fsd_ctl.send(&[FSD_NEW_CLIENT], alloc::vec![fs_server.0]).map_err(err)?;
+                let (args_init, args_app) = Channel::create().map_err(err)?;
+                args_init.send(&W::default().str(&path).str(&cmdline).done(), Vec::new()).map_err(err)?;
+                let p = init.spawn("winrun", "bin/winrun", alloc::vec![out, fs_client.0, args_app.0], 0)?;
+                core::mem::forget(args_init); // keep the queued message readable
+                Ok(p)
+            }
+            "linux" => {
+                let elf = init.fs_read(&path)?;
+                let v = Vmo::create(elf.len().max(1) as u64).map_err(err)?;
+                v.write(0, &elf).map_err(err)?;
+                let argv: Vec<&str> = core::iter::once(path.as_str()).chain(cmdline.split_whitespace()).collect();
+                Process::spawn_linux(&v, alloc::vec![out], &argv).map_err(err)
+            }
+            _ => Err(String::from("unknown kind")),
+        }
+    })();
+    match res {
+        Ok(p) => {
+            let pid = p.info().map_or(0, |i| i.pid);
+            apps.push((p, Vec::new()));
+            W::new(ctl::OK).str(&format!("{pid}")).done()
+        }
+        Err(e) => W::new(ctl::ERR).str(&format!("{path}: {e}")).done(),
+    }
+}
+
+/// `open APP` from a shell: launch and reply.
+fn sh_launch(
+    init: &Init,
+    prism_ctl: &Channel,
+    fsd_ctl: &Channel,
+    req: &[u8],
+    apps: &mut Vec<(Process, Vec<Channel>)>,
+    extra_sh: &mut Vec<Channel>,
+) -> Vec<u8> {
+    let mut r = R::new(req);
+    let _ = r.u8();
+    let (prog, arg) = (r.string().unwrap_or_default(), r.string().unwrap_or_default());
+    match launch(init, prism_ctl, fsd_ctl, &prog, &arg) {
+        Ok((p, keep, sh)) => {
+            let pid = p.info().map_or(0, |i| i.pid);
+            println!("init: launched {} (pid {})", prog, pid);
+            apps.push((p, keep));
+            extra_sh.extend(sh);
+            W::new(ctl::OK).str(&format!("launched {prog} (pid {pid})")).done()
+        }
+        Err(e) => W::new(ctl::ERR).str(&format!("{prog}: {e}")).done(),
+    }
 }
 
 fn handle_ctl(init: &Init, req: &[u8], disks: &mut [Disk]) -> Vec<u8> {

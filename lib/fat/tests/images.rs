@@ -101,3 +101,59 @@ fn garbage_is_rejected_not_panicking() {
     assert!(partitions(&mut d).unwrap().is_empty());
     assert!(FatFs::open(Disk(vec![0u8; 4096]), 0).is_err());
 }
+
+impl lumen_fat::WriteAt for Disk {
+    fn write_at(&mut self, off: u64, buf: &[u8]) -> Result<(), ()> {
+        let s = self.0.get_mut(off as usize..off as usize + buf.len()).ok_or(())?;
+        s.copy_from_slice(buf);
+        Ok(())
+    }
+}
+
+/// The ESP builder's output is checked by the independent `fatfs` crate *and* by lumen-fat, and
+/// in-place writes stay inside the file.
+#[test]
+fn esp_builder_and_in_place_writes() {
+    use lumen_fat::{ImageFile, build_esp_image};
+    let k = big();
+    let files = [
+        ImageFile { path: "EFI/BOOT/BOOTX64.EFI", data: b"MZ-loader", size: 9 },
+        ImageFile { path: "lumen/boot.cfg", data: b"active=a\n", size: 512 },
+        ImageFile { path: "lumen/slot-a/kernel.elf", data: &k, size: 400_000 },
+        ImageFile { path: "lumen/slot-b/kernel.elf", data: b"", size: 400_000 },
+        ImageFile { path: "lumen/slot-a/manifest.sig", data: &[7; 64], size: 64 },
+    ];
+    let img = build_esp_image(48 << 20, &files).unwrap();
+    // Independent reader.
+    {
+        let part = &img[2048 * 512..];
+        let fs = fatfs::FileSystem::new(Cursor::new(part.to_vec()), fatfs::FsOptions::new()).unwrap();
+        assert_eq!(fs.fat_type(), fatfs::FatType::Fat32);
+        let mut v = Vec::new();
+        fs.root_dir().open_file("lumen/slot-a/kernel.elf").unwrap().read_to_end(&mut v).unwrap();
+        assert_eq!(v.len(), 400_000);
+        assert_eq!(&v[..k.len()], &k[..]);
+        assert!(v[k.len()..].iter().all(|&b| b == 0));
+        let mut cfg = String::new();
+        fs.root_dir().open_file("lumen/boot.cfg").unwrap().read_to_string(&mut cfg).unwrap();
+        assert!(cfg.starts_with("active=a\n"));
+    }
+    // lumen-fat: partition discovery, read, in-place write, read back.
+    let mut d = Disk(img);
+    let parts = partitions(&mut d).unwrap();
+    assert_eq!(parts[0].start_lba, 2048);
+    let mut fs = FatFs::open(d, 2048 * 512).unwrap();
+    assert_eq!(fs.fat_type, FatType::Fat32);
+    let names: Vec<String> = fs.read_dir("/lumen").unwrap().into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["boot.cfg", "slot-a", "slot-b"]);
+    let patch: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+    fs.write_in_place("/lumen/slot-b/kernel.elf", 1234, &patch).unwrap();
+    let v = fs.read_file("/lumen/slot-b/kernel.elf").unwrap();
+    assert_eq!(&v[1234..1234 + 5000], &patch[..]);
+    assert!(v[..1234].iter().all(|&b| b == 0) && v[6234..].iter().all(|&b| b == 0));
+    assert!(fs.write_in_place("/lumen/boot.cfg", 500, &[0; 13]).is_err(), "past the end is refused");
+    fs.write_in_place("/lumen/boot.cfg", 0, b"active=b\n").unwrap();
+    assert!(fs.read_file("/lumen/boot.cfg").unwrap().starts_with(b"active=b\n"));
+    // Neighbouring file untouched.
+    assert_eq!(&fs.read_file("/lumen/slot-a/kernel.elf").unwrap()[..k.len()], &k[..]);
+}

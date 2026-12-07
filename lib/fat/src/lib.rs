@@ -1,6 +1,9 @@
-//! Read-only FAT12/16/32 with VFAT long file names, plus MBR and GPT partition discovery.
+//! FAT12/16/32 with VFAT long file names, plus MBR and GPT partition discovery.
 //!
-//! Used by the Lumen file server to expose the EFI System Partition at `/boot`. All on-disk values
+//! Used by the Lumen file server to expose the EFI System Partition at `/boot`. Writing is
+//! limited on purpose to **in-place overwrites of existing file bytes** (no allocation, no size
+//! change), which is all A/B updates need (slot files are preallocated). [`build_esp_image`]
+//! creates a FAT32 ESP image from scratch (host tools, installer). All on-disk values
 //! are bounds-checked: a malformed volume yields `Error::Corrupt`, never a panic.
 #![no_std]
 // Device traits report failure as `Err(())`: the filesystem decides what an I/O error means.
@@ -27,6 +30,11 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// Byte-addressed read access to a disk.
 pub trait ReadAt {
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> core::result::Result<(), ()>;
+}
+
+/// Byte-addressed write access to a disk.
+pub trait WriteAt {
+    fn write_at(&mut self, offset: u64, buf: &[u8]) -> core::result::Result<(), ()>;
 }
 
 fn le16(b: &[u8], o: usize) -> u16 {
@@ -166,6 +174,9 @@ pub struct FatFs<D> {
     root_cluster: u32,
     clusters: u32,
     pub label: String,
+    fat_bytes: u64,
+    /// The first FAT, read once on first use (writes never change it: no allocation).
+    fat_cache: Option<Vec<u8>>,
 }
 
 impl<D: ReadAt> FatFs<D> {
@@ -218,6 +229,8 @@ impl<D: ReadAt> FatFs<D> {
             root_cluster: if fat_type == FatType::Fat32 { le32(&bs, 44) } else { 0 },
             clusters,
             label,
+            fat_bytes: fat_size * bps,
+            fat_cache: None,
         })
     }
 
@@ -235,9 +248,18 @@ impl<D: ReadAt> FatFs<D> {
             FatType::Fat16 => (c as u64 * 2, 0xFFF8),
             FatType::Fat32 => (c as u64 * 4, 0x0FFF_FFF8),
         };
+        if self.fat_cache.is_none() && self.fat_bytes <= 16 << 20 {
+            let mut v = vec![0u8; self.fat_bytes as usize];
+            if self.dev.read_at(self.fat_offset, &mut v).is_ok() {
+                self.fat_cache = Some(v);
+            }
+        }
         let mut b = [0u8; 4];
         let n = if self.fat_type == FatType::Fat32 { 4 } else { 2 };
-        self.dev.read_at(self.fat_offset + off, &mut b[..n]).map_err(|_| Error::Io)?;
+        match self.fat_cache.as_ref().and_then(|c| c.get(off as usize..off as usize + n)) {
+            Some(src) => b[..n].copy_from_slice(src),
+            None => self.dev.read_at(self.fat_offset + off, &mut b[..n]).map_err(|_| Error::Io)?,
+        }
         let v = match self.fat_type {
             FatType::Fat12 => {
                 let w = u16::from_le_bytes([b[0], b[1]]) as u32;
@@ -418,4 +440,254 @@ impl<D: ReadAt> FatFs<D> {
     pub fn sector_size(&self) -> u64 {
         self.bytes_per_sector
     }
+}
+
+impl<D: ReadAt + WriteAt> FatFs<D> {
+    /// Overwrite `data.len()` bytes of an existing file at `offset`. The file's size and cluster
+    /// chain do not change; writing past the end is an error.
+    pub fn write_in_place(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        let e = self.resolve(path)?.ok_or(Error::IsDir)?;
+        if e.is_dir {
+            return Err(Error::IsDir);
+        }
+        let end = offset.checked_add(data.len() as u64).ok_or(Error::Corrupt("offset overflow"))?;
+        if end > e.size as u64 {
+            return Err(Error::Corrupt("in-place write past end of file"));
+        }
+        // Walk the chain, merging physically contiguous clusters into one device write.
+        let mut c = e.first_cluster;
+        let mut pos = 0u64; // file offset of cluster c
+        let mut hops = 0u32;
+        let mut run: Option<(u64, u64)> = None; // (device offset, length) of the pending run
+        let mut written = 0u64;
+        let total = data.len() as u64;
+        let flush_run = |dev: &mut D, run: &mut Option<(u64, u64)>, src_from: u64| -> Result<()> {
+            if let Some((off, len)) = run.take() {
+                let s = &data[src_from as usize..(src_from + len) as usize];
+                dev.write_at(off, s).map_err(|_| Error::Io)?;
+            }
+            Ok(())
+        };
+        let mut run_src = 0u64;
+        while written < total {
+            if c < 2 || c >= self.clusters + 2 {
+                return Err(Error::Corrupt("cluster out of range"));
+            }
+            let cend = pos + self.cluster_bytes;
+            let at = offset + written;
+            if at < cend {
+                let within = at - pos;
+                let n = (self.cluster_bytes - within).min(total - written);
+                let off = self.cluster_offset(c) + within;
+                match &mut run {
+                    Some((ro, rl)) if *ro + *rl == off => *rl += n,
+                    _ => {
+                        flush_run(&mut self.dev, &mut run, run_src)?;
+                        run = Some((off, n));
+                        run_src = written;
+                    }
+                }
+                written += n;
+            }
+            if written == total {
+                break;
+            }
+            c = self.next_cluster(c)?.ok_or(Error::Corrupt("chain shorter than file"))?;
+            pos = cend;
+            hops += 1;
+            if hops > self.clusters {
+                return Err(Error::Corrupt("cluster chain loop"));
+            }
+        }
+        flush_run(&mut self.dev, &mut run, run_src)?;
+        Ok(())
+    }
+}
+
+// ── image builder ─────────────────────────────────────────────────────────────
+
+/// A file for [`build_esp_image`]: path (8.3 components, `/`-separated), contents, and the size
+/// to reserve (≥ contents; the rest is zero-filled and part of the file).
+pub struct ImageFile<'a> {
+    pub path: &'a str,
+    pub data: &'a [u8],
+    pub size: u64,
+}
+
+fn short_name(part: &str) -> Option<([u8; 11], u8)> {
+    let (base, ext) = match part.rfind('.') {
+        Some(i) if i > 0 => (&part[..i], &part[i + 1..]),
+        _ => (part, ""),
+    };
+    let ok = |s: &str, max: usize| {
+        !s.is_empty()
+            && s.len() <= max
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_~!#$%&'()@^{}".contains(&b))
+    };
+    if !ok(base, 8) || !(ext.is_empty() || ok(ext, 3)) {
+        return None;
+    }
+    let mut n = [b' '; 11];
+    for (i, b) in base.bytes().enumerate() {
+        n[i] = b.to_ascii_uppercase();
+    }
+    for (i, b) in ext.bytes().enumerate() {
+        n[8 + i] = b.to_ascii_uppercase();
+    }
+    let lower = |s: &str| s.bytes().any(|b| b.is_ascii_lowercase()) && !s.bytes().any(|b| b.is_ascii_uppercase());
+    let flags = if lower(base) { 0x08 } else { 0 } | if lower(ext) { 0x10 } else { 0 };
+    Some((n, flags))
+}
+
+/// Build a disk image: MBR with one EFI System Partition (type 0xEF) at LBA 2048, formatted
+/// FAT32 (512-byte sectors, 1 sector per cluster), containing `files`.
+pub fn build_esp_image(total_bytes: u64, files: &[ImageFile]) -> core::result::Result<Vec<u8>, String> {
+    const SEC: u64 = 512;
+    const START: u64 = 2048;
+    const RESERVED: u64 = 32;
+    let total = total_bytes / SEC;
+    let part = total - START;
+    // FAT size: solve for clusters with 4 bytes per entry.
+    let mut fat = 1u64;
+    loop {
+        let clusters = part - RESERVED - 2 * fat;
+        let need = ((clusters + 2) * 4).div_ceil(SEC);
+        if need <= fat {
+            break;
+        }
+        fat = need;
+    }
+    let clusters = part - RESERVED - 2 * fat;
+    if clusters < 65_525 {
+        return Err(alloc::format!("image too small for FAT32 ({clusters} clusters)"));
+    }
+    let mut img = vec![0u8; total_bytes as usize];
+    // MBR.
+    let e = &mut img[446..462];
+    e[4] = 0xEF;
+    e[8..12].copy_from_slice(&(START as u32).to_le_bytes());
+    e[12..16].copy_from_slice(&(part as u32).to_le_bytes());
+    img[510] = 0x55;
+    img[511] = 0xAA;
+    // Directory tree: (path, entries (name, flags, is_dir, first cluster, size)).
+    struct Dir {
+        path: String,
+        cluster: u32,
+        entries: Vec<([u8; 11], u8, bool, u32, u32)>,
+    }
+    let mut next = 3u32; // cluster 2 = root
+    let mut fat_tab = vec![0u32; (clusters + 2) as usize];
+    fat_tab[0] = 0x0FFF_FFF8;
+    fat_tab[1] = 0x0FFF_FFFF;
+    let mut dirs = vec![Dir { path: String::new(), cluster: 2, entries: Vec::new() }];
+    let mut data_writes: Vec<(u32, &[u8])> = Vec::new();
+    let mut alloc_chain = |n: u64, fat_tab: &mut Vec<u32>| -> core::result::Result<u32, String> {
+        let n = n.max(1) as u32;
+        let first = next;
+        if (first + n) as u64 > clusters + 2 {
+            return Err("image full".into());
+        }
+        for k in 0..n {
+            fat_tab[(first + k) as usize] = if k + 1 == n { 0x0FFF_FFFF } else { first + k + 1 };
+        }
+        next += n;
+        Ok(first)
+    };
+    for f in files {
+        let parts: Vec<&str> = f.path.split('/').filter(|p| !p.is_empty()).collect();
+        let mut parent = 0usize;
+        for (i, part) in parts.iter().enumerate() {
+            let (name, flags) = short_name(part).ok_or_else(|| alloc::format!("not an 8.3 name: {part}"))?;
+            let last = i + 1 == parts.len();
+            if last {
+                if f.size < f.data.len() as u64 || f.size > u32::MAX as u64 {
+                    return Err(alloc::format!("{}: bad size", f.path));
+                }
+                let first = alloc_chain(f.size.div_ceil(SEC), &mut fat_tab)?;
+                dirs[parent].entries.push((name, flags, false, first, f.size as u32));
+                data_writes.push((first, f.data));
+            } else {
+                let path = parts[..=i].join("/");
+                parent = match dirs.iter().position(|d| d.path == path) {
+                    Some(k) => k,
+                    None => {
+                        // Directories get 8 clusters (128 entries): plenty for the ESP layout.
+                        let c = alloc_chain(8, &mut fat_tab)?;
+                        dirs[parent].entries.push((name, flags, true, c, 0));
+                        let pc = dirs[parent].cluster;
+                        let mut d = Dir { path, cluster: c, entries: Vec::new() };
+                        d.entries.push((*b".          ", 0, true, c, 0));
+                        d.entries.push((*b"..         ", 0, true, if pc == 2 { 0 } else { pc }, 0));
+                        dirs.push(d);
+                        dirs.len() - 1
+                    }
+                };
+            }
+        }
+    }
+    fat_tab[2] = 0x0FFF_FFFF; // root: one cluster (16 entries) is enough for the ESP root
+    let data_off = (START + RESERVED + 2 * fat) * SEC;
+    let coff = |c: u32| (data_off + (c as u64 - 2) * SEC) as usize;
+    for d in &dirs {
+        let cap = if d.cluster == 2 { 16 } else { 8 * 16 };
+        if d.entries.len() > cap {
+            return Err(alloc::format!("directory {} too large", d.path));
+        }
+        for (k, (name, flags, is_dir, first, size)) in d.entries.iter().enumerate() {
+            let o = coff(d.cluster) + k * 32;
+            let ent = &mut img[o..o + 32];
+            ent[..11].copy_from_slice(name);
+            ent[11] = if *is_dir { 0x10 } else { 0x20 };
+            ent[12] = *flags;
+            ent[20..22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+            ent[26..28].copy_from_slice(&(*first as u16).to_le_bytes());
+            ent[28..32].copy_from_slice(&size.to_le_bytes());
+        }
+    }
+    for (first, data) in data_writes {
+        let o = coff(first);
+        img[o..o + data.len()].copy_from_slice(data);
+    }
+    // Boot sector + FSInfo (+ backups at 6/7).
+    let bs_off = (START * SEC) as usize;
+    let mut bs = [0u8; 512];
+    bs[0..3].copy_from_slice(&[0xEB, 0x58, 0x90]);
+    bs[3..11].copy_from_slice(b"LUMEN   ");
+    bs[11..13].copy_from_slice(&512u16.to_le_bytes());
+    bs[13] = 1;
+    bs[14..16].copy_from_slice(&(RESERVED as u16).to_le_bytes());
+    bs[16] = 2;
+    bs[21] = 0xF8;
+    bs[24..26].copy_from_slice(&32u16.to_le_bytes());
+    bs[26..28].copy_from_slice(&64u16.to_le_bytes());
+    bs[28..32].copy_from_slice(&(START as u32).to_le_bytes());
+    bs[32..36].copy_from_slice(&(part as u32).to_le_bytes());
+    bs[36..40].copy_from_slice(&(fat as u32).to_le_bytes());
+    bs[44..48].copy_from_slice(&2u32.to_le_bytes());
+    bs[48..50].copy_from_slice(&1u16.to_le_bytes());
+    bs[50..52].copy_from_slice(&6u16.to_le_bytes());
+    bs[64] = 0x80;
+    bs[66] = 0x29;
+    bs[67..71].copy_from_slice(&0x4C55_4D45u32.to_le_bytes());
+    bs[71..82].copy_from_slice(b"LUMEN ESP  ");
+    bs[82..90].copy_from_slice(b"FAT32   ");
+    bs[510] = 0x55;
+    bs[511] = 0xAA;
+    let mut fsinfo = [0u8; 512];
+    fsinfo[0..4].copy_from_slice(&0x4161_5252u32.to_le_bytes());
+    fsinfo[484..488].copy_from_slice(&0x6141_7272u32.to_le_bytes());
+    let free = clusters as u32 + 2 - next;
+    fsinfo[488..492].copy_from_slice(&free.to_le_bytes());
+    fsinfo[492..496].copy_from_slice(&next.to_le_bytes());
+    fsinfo[508..512].copy_from_slice(&0xAA55_0000u32.to_le_bytes());
+    for (k, sec) in [(0usize, &bs), (1, &fsinfo), (6, &bs), (7, &fsinfo)] {
+        img[bs_off + k * 512..bs_off + (k + 1) * 512].copy_from_slice(sec);
+    }
+    for copy in 0..2u64 {
+        let o = ((START + RESERVED + copy * fat) * SEC) as usize;
+        for (i, v) in fat_tab.iter().enumerate() {
+            img[o + i * 4..o + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    Ok(img)
 }
